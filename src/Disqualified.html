@@ -17,7 +17,7 @@ async function loadDisqualified(prefetched) {
       if(!current() || table!==dqTable || !el('dq-table'))return;
       await table.replaceData(dqRows);dqFilter();dqRenderStatus(data.status);return;
     }
-    el('content').innerHTML='<section class="card" style="padding:22px"><h2>Disqualified leads</h2><p>Central records for this portal. Saved data opens from this browser; updates sync in the background.</p><div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap"><input id="dq-search" class="form-control" style="max-width:360px" placeholder="Search company, contact or phone"><span id="dq-count"></span><button class="btn btn-outlined" id="dq-refresh">Refresh</button>'+(App.user.role==='ADMIN'?'<button class="btn btn-outlined" id="dq-transfer">Transfer pending leads</button>':'')+'</div><p id="dq-status" role="status"></p><div id="dq-table"></div></section>';
+    el('content').innerHTML='<section class="card" style="padding:22px"><h2>Disqualified leads</h2><p>Central records for this portal. Saved data opens from this browser; updates sync in the background.</p><div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap"><input id="dq-search" class="form-control" style="max-width:360px" placeholder="Search company, contact, phone or source"><span id="dq-count"></span><button class="btn btn-outlined" id="dq-refresh">Refresh</button>'+(App.user.role==='ADMIN'?'<button class="btn btn-outlined" id="dq-transfer">Transfer pending leads</button>':'')+'</div><p id="dq-status" role="status"></p><div id="dq-table"></div></section>';
     el('dq-search').value=query;
     el('dq-search').addEventListener('input',dqFilter);
     el('dq-refresh').onclick=()=>loadDisqualified();
@@ -28,6 +28,7 @@ async function loadDisqualified(prefetched) {
     dqTable=new Tabulator('#dq-table',{data:dqRows,index:'Central Key',height:'60vh',layout:'fitColumns',columns:[
       {title:'Company',field:'Company Name',minWidth:200,formatter:'plaintext'},
       {title:'Contact',field:'Contact Person',formatter:'plaintext'},
+      {title:'Lead Source',field:'Source',minWidth:140,formatter:'plaintext'},
       {title:'Phone',field:'Phone',formatter:cell=>leadPhonesHTML(cell.getRow().getData()),variableHeight:true},
       {title:'City',field:'City',formatter:'plaintext'},
       {title:'Assigned to',field:'Assigned To',formatter:cell=>escapeHtml((App.config.users||[]).find(u=>String(u.id)===String(cell.getValue()))?.name||cell.getValue())},
@@ -37,14 +38,14 @@ async function loadDisqualified(prefetched) {
     dqTableReady=new Promise(resolve=>table.on('tableBuilt',()=>{if(table===dqTable){dqTableBuilt=true;dqFilter();}resolve();}));
   } catch(error){if(current())toast(error.message,'error');}
 }
-function dqFilter(){const q=String(el('dq-search')?.value||'').toLowerCase();if(dqTable && dqTableBuilt)dqTable.setFilter(row=>!q||['Company Name','Contact Person','Phone','Alternate No','WhatsApp No','City'].some(k=>String(row[k]||'').toLowerCase().includes(q)));if(el('dq-count'))el('dq-count').textContent=dqRows.filter(row=>!q||['Company Name','Contact Person','Phone','Alternate No','WhatsApp No','City'].some(k=>String(row[k]||'').toLowerCase().includes(q))).length+' leads';}
+function dqFilter(){const q=String(el('dq-search')?.value||'').toLowerCase();const matches=row=>!q||['Company Name','Contact Person','Phone','Alternate No','WhatsApp No','City','Source'].some(k=>String(row[k]||'').toLowerCase().includes(q));if(dqTable && dqTableBuilt)dqTable.setFilter(matches);if(el('dq-count'))el('dq-count').textContent=dqRows.filter(matches).length+' leads';}
 async function openDisqualified(id, endpoint = 'apiGetDisqualifiedDetail'){
   const modal=document.createElement('dialog');modal.style.cssText='width:min(900px,90vw);max-height:85vh;border:0;border-radius:14px;padding:24px';
   modal.innerHTML='<button class="btn btn-outlined" style="float:right" id="dq-close">Close</button><h2>Lead & follow-up history</h2><div id="dq-detail">Opening saved history…</div>';
   document.body.append(modal);modal.showModal();modal.querySelector('#dq-close').onclick=()=>modal.close();modal.onclose=()=>modal.remove();
   const render=data=>{
     if(!modal.open)return;
-    const fields=['Company Name','Contact Person','Phone','WhatsApp No','Alternate No','Email','City','State','Address','GST No','Remark','Client Description'];
+    const fields=['Company Name','Contact Person','Source','Phone','WhatsApp No','Alternate No','Email','City','State','Address','GST No','Remark','Client Description'];
     const cell=(key,value)=>key==='Phone'?leadPhonesHTML(data.lead):/Remark|Discussion/.test(key)?remarkHtml(value):escapeHtml(String(value||''));
     const custom=row=>{try{const values=JSON.parse(row['Custom Fields JSON']||'{}');return Object.keys(values).length?'<dl>'+Object.entries(values).map(([key,value])=>'<dt>'+escapeHtml(key)+'</dt><dd>'+cell(key,value)+'</dd>').join('')+'</dl>':'';}catch(_){return '';}};
     const records=(rows,keys)=>rows.length?'<div style="overflow:auto"><table class="table"><thead><tr>'+keys.map(k=>'<th>'+escapeHtml(k)+'</th>').join('')+'</tr></thead><tbody>'+rows.map(row=>'<tr>'+keys.map(k=>'<td style="white-space:pre-wrap;max-width:420px">'+cell(k,row[k])+'</td>').join('')+'</tr>'+(custom(row)?'<tr><td colspan="'+keys.length+'">'+custom(row)+'</td></tr>':'')).join('')+'</tbody></table></div>':'<p>No records.</p>';

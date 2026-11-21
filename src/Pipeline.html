@@ -30,7 +30,7 @@ function _pipelineApplyFilters() {
     const lead = (window.pipelineLeadMap || {})[card.dataset.leadId] || {};
     let match = true;
     if (q) {
-      const hay = [lead['Company Name'], lead['Contact Person'], leadPhones(lead).join(' '), lead['City'], lead['Client Description'], lead['Email']]
+      const hay = [lead['Company Name'], lead['Contact Person'], leadPhones(lead).join(' '), lead['City'], lead['Client Description'], lead['Email'], lead['Source']]
         .map(v => String(v || '').toLowerCase()).join(' ');
       if (!hay.includes(q)) match = false;
     }
@@ -268,6 +268,7 @@ async function loadPipeline(prefetched) {
         ${priority ? `<span class="pc-pri pc-pri-${pcls}">${icon('flame', 10)} ${escapeHtml(leadPriorityLabel(priority))}</span>` : ''}
       </div>
       ${remark ? `<div class="pc-desc">${remark}</div>` : ''}
+      ${source ? `<div class="pc-desc pc-source"><b>Lead Source:</b> ${source}</div>` : ''}
       ${(phone || cityState) ? `<div class="pc-meta">
         ${phone ? `<span>${icon('phone', 12)} ${phone}</span>` : ''}
         ${cityState ? `<span>${icon('map-pin', 12)} ${cityState}</span>` : ''}
