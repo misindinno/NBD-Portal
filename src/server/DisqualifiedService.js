@@ -151,6 +151,20 @@ function dqVisibleLeads_(user) {
   const canArchive=user.role==='ADMIN'||userHasModule(user,'Archive');
   return _scopeAssignedRows(rows,user).filter(row=>canArchive || !_isArchivedLead_(row));
 }
+// Read-only display context for retained activity after its lead has moved.
+// Keep this out of the active lead collection so Today totals do not change.
+function dqActivityDisplayRows_(rows, user) {
+  if (!rows.length || !dqEnabled_()) return rows;
+  const ids = new Set(rows.map(row => String(row['Lead ID'] || '')));
+  const details = new Map();
+  dqVisibleLeads_(user).filter(lead => ids.has(String(lead['Lead ID']))).forEach(lead => {
+    const display = {};
+    ['Company Name','Contact Person','City','Source'].forEach(key => { display[key] = lead[key] || ''; });
+    details.set(String(lead['Lead ID']), display);
+  });
+  return rows.map(row => details.has(String(row['Lead ID']))
+    ? { ...row, _leadDisplay: details.get(String(row['Lead ID'])) } : row);
+}
 function dqMirrorTable_(logical,user) {
   const name=DQ_TABLES_[logical];if(!name)throw new Error('Invalid central table.');
   const table=dqRead_(name),leads=dqVisibleLeads_(user),ids=new Set(leads.map(r=>String(r['Lead ID'])));

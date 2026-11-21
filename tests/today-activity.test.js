@@ -19,6 +19,22 @@ function card(f, key) {
   assert.ok(start >= 0, 'card exists: ' + key);
   return Number(f.nodes['td-cards'].innerHTML.slice(start).match(/fu-kpi-value">(\d+)/)[1]);
 }
+
+test('disqualified activity retains company/source and source grouping without adding active leads or changing cards', () => {
+  const f=fixture();
+  f.data.activityLogs.push({'Lead ID':'moved','Log ID':'moved-log','Action Type':'Stage Change','Old Value':'Open','New Value':'Disqualified','Created At':'2026-11-20 10:00:00','Created By':'u1'});
+  f.c._todayApply();
+  const before=['pending','newleads','won','lost','disqualified'].map(key=>card(f,key));
+  f.data.activityLogs.at(-1)._leadDisplay={'Company Name':'Moved <client>',Source:'Trade <show>',City:'Delhi'};
+  f.nodes['td-group'].value='lead:Source';f.c._todayCardClick('disqualified');
+  assert.match(f.nodes['td-tbody'].innerHTML,/Moved &lt;client&gt;/);
+  assert.match(f.nodes['td-tbody'].innerHTML,/Trade &lt;show&gt;/);
+  assert.equal(f.nodes['td-group-summary'].textContent,'1 groups · 1 records · 1 unique leads');
+  assert.deepEqual(['pending','newleads','won','lost','disqualified'].map(key=>card(f,key)),before);
+  assert.equal(f.data.leads.some(row=>row['Lead ID']==='moved'),false);
+  delete f.data.activityLogs.at(-1)._leadDisplay;f.c._todayApply();
+  assert.doesNotMatch(f.nodes['td-tbody'].innerHTML,/Moved &lt;client&gt;|Trade &lt;show&gt;/);
+});
 test('eleven main cards include dated outcomes; Won matches its drilldown', () => {
   const f = fixture(); f.c._todayApply();
   assert.equal((f.nodes['td-cards'].innerHTML.match(/<button /g) || []).length, 11);

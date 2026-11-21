@@ -31,6 +31,23 @@ function fixture(){
  f.add('FOLLOWUP_HISTORY',['History ID','Lead ID','Follow-up ID','Remark'],[{'History ID':'H1','Lead ID':'L1','Follow-up ID':'F1',Remark:'Original remark'}]);
  return {...f,central,run:()=>c.withServerContext_(()=>c.dqTransferBatch_())};
 }
+
+test('retained activity gets only authorized disqualified display context without changing records or totals',()=>{
+ const f=fixture(),c=f.c;f.run();
+ const lead=[...f.central.get('Master').values()][0];
+ Object.assign(lead,{Source:'Google','Company Name':'Moved client',Phone:'private phone'});
+ f.central.get('Master').set('other',{...lead,'Origin Workbook':'other','Lead ID':'foreign'});
+ c._scopeAssignedRows=(rows,user)=>rows.filter(r=>r['Assigned To']===user.id);
+ c._isArchivedLead_=()=>false;
+ const logs=[{'Lead ID':'L1','Log ID':'event'},{'Lead ID':'foreign'},{'Lead ID':'missing'}];
+ const before=JSON.stringify(logs),result=c.dqActivityDisplayRows_(logs,{id:'u1',modules:['Leads']});
+ assert.equal(result.length,logs.length);assert.equal(JSON.stringify(logs),before);
+ assert.equal(result[0]._leadDisplay.Source,'Google');assert.equal(result[0]._leadDisplay['Company Name'],'Moved client');
+ assert.equal(result[0]._leadDisplay.Phone,undefined);assert.equal(result[0]._leadDisplay['Assigned To'],undefined);
+ assert.equal(result[1]._leadDisplay,undefined);assert.equal(result[2]._leadDisplay,undefined);
+ assert.equal(c.dqActivityDisplayRows_(logs,{id:'u2',modules:['Leads']})[0]._leadDisplay,undefined);
+ assert.equal(f.rows('LEAD_MASTER').length,0);
+});
 test('verified lead/tasks move atomically while the source remark remains unchanged',()=>{
  const f=fixture();const result=f.run();assert.equal(result.state,'committed');assert.equal(result.result.moved,1);
  for(const name of ['LEAD_MASTER','FOLLOWUPS'])assert.equal(f.rows(name).length,0,name);

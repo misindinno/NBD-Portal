@@ -261,7 +261,7 @@ function getTodayActivitySnapshotFast_(user) {
     leads: _scopeAssignedRows(leads, user),
     followups: _scopeFollowupRows(followups, user),
     followupHistory: _scopeFollowupHistoryRows(followupHistory, user),
-    activityLogs: _scopeActivityLogRows(activityLogs, user),
+    activityLogs: dqActivityDisplayRows_(_scopeActivityLogRows(activityLogs, user), user),
     source: 'sheets-api',
     fetchedAt: now()
   };

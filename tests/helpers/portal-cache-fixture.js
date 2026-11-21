@@ -3,6 +3,7 @@ const vm = require('node:vm');
 const {serverFixture, read, browserFactory, memoryStorage} = require('./lead-cache-fixture');
 function moduleFixture() {
   const f = serverFixture(3), c = f.c;
+  c.CLIENT_CONFIG = {};
   c.PropertiesService={getScriptProperties:()=>({getProperty:key=>['LEAD_READ_CACHE_ENABLED','PORTAL_READ_CACHE_ENABLED'].includes(key)&&!f.state.disabled?'true':null})};
   f.state.user.modules = ['Leads','Followups','Archive','Reports'];
   f.state.user.email = 'u1@example.test';
@@ -29,7 +30,7 @@ function moduleFixture() {
   c.daysDiff = value => Math.floor((Date.parse('2026-10-24') - Date.parse(value)) / 86400000);
   c._isLeadPushedToNbd_ = row => !!(row['NBD Lead ID'] || row['Pushed To NBD At']);
   c.Utilities.formatDate = date => new Date(date.getTime() + 330*60000).toISOString().slice(0,10);
-  for(const file of ['ArchitectureCore','SheetReadApiService','FollowupService','ArchiveService','ClientCallReportService','PortalReadCacheService']) vm.runInContext(read('src/server/'+file+'.js'),c);
+  for(const file of ['ArchitectureCore','SheetReadApiService','FollowupService','ArchiveService','DisqualifiedService','ClientCallReportService','PortalReadCacheService']) vm.runInContext(read('src/server/'+file+'.js'),c);
   c.logServerError_ = () => {};
   c.safeClientErrorMessage_ = error => error.message;
   c.sheetApiBatchGetRows_ = specs => Object.fromEntries(specs.map(spec => { const name = typeof spec === 'string' ? spec : spec.sheetName; return [name,c.getAllRows(name)]; }));

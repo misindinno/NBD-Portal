@@ -50,7 +50,7 @@ function _todayGroupFields() {
   const safe = key => key && !key.startsWith('_') && !/password|token|secret|authorization|hash/i.test(key) && !['__proto__','constructor','prototype'].includes(key);
   for (const [source, rows, config] of [
     ['activity',[...AppCache.getRows('followupHistory'),...AppCache.getRows('activityLogs'),...AppCache.getRows('followups')],App.config.followupFields || []],
-    ['lead',AppCache.getRows('leads'),App.config.leadFields || []]
+    ['lead',[...AppCache.getRows('leads'),...AppCache.getRows('activityLogs').map(row => row._leadDisplay || {})],App.config.leadFields || []]
   ]) {
     const hidden = new Set(config.filter(f => f['Is Visible'] === false || f['Is Visible'] === 'FALSE').map(f => f['Column Key']));
     const names = new Map(config.map(f => [f['Column Key'], f['Field Name']]));
@@ -69,7 +69,7 @@ function _todayGroupRows(rows, field, leadMap, userMap) {
     else if (field === 'day') value = _todayActivityDay(row['Created At'] || row['Done Date']);
     else {
       const split = field.indexOf(':'), source = field.slice(0, split), key = field.slice(split + 1);
-      const object = source === 'lead' ? leadMap[row['Lead ID']] || {} : row;
+      const object = source === 'lead' ? leadMap[row['Lead ID']] || row._leadDisplay || {} : row;
       value = Object.prototype.hasOwnProperty.call(object,key) ? object[key] : '';
       if (['Assigned To','Created By','Done By','Updated By'].includes(key)) value = userMap[value] || value;
       if (['Stage ID','Updated Stage ID'].includes(key)) value = AppLookup.stageName(value) || value;
@@ -631,7 +631,7 @@ function _todayApply() {
       'Log':            { bg:'#f1f5f9', color:'#475569' }
     };
     const renderRow = r => {
-      const lead      = leadMap[r['Lead ID']] || {};
+      const lead      = leadMap[r['Lead ID']] || r._leadDisplay || {};
       const company   = escapeHtml(lead['Company Name'] || r['Lead ID'] || '—');
       const city      = lead['City'] ? escapeHtml(lead['City']) : '';
       const createdBy = r['Created By'] || r['Done By'] || '';

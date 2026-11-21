@@ -555,7 +555,7 @@ function apiGetLeadActivityLogs(token, filters) {
   _currentApiToken_ = token || '';
   return apiGuard_('apiGetLeadActivityLogs', () => {
     const user = _requireAnyModule(['Leads', 'Followups']);
-    return respond(_scopeActivityLogRows(getLeadActivityLogs(filters || {}), user));
+    return respond(dqActivityDisplayRows_(_scopeActivityLogRows(getLeadActivityLogs(filters || {}), user), user));
   });
 }
 
