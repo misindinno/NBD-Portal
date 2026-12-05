@@ -100,3 +100,40 @@ test('out-of-order snapshot responses and navigation away cannot repaint or repl
   const third = f.c.loadToday(); f.c.App.currentPage = 'leads'; pending[2]({ leads: [] }); await third;
   assert.equal(f.data.leads[0]['Lead ID'], 'newer'); assert.equal(renders, 1);
 });
+
+
+test('Today retains closed disqualified remarks only for authorized moved leads', () => {
+  const source=fs.readFileSync(path.join(__dirname,'../src/server/SheetReadApiService.js'),'utf8');
+  const c=vm.createContext({Logger:{log(){}},dqEnabled_:()=>true,
+    dqVisibleLeads_:user=>user.id==='owner'?[{'Lead ID':'moved','Assigned To':'owner','Company Name':'Moved client',City:'Delhi',Source:'Trade show',Phone:'private'}]:[]
+  });
+  vm.runInContext(source,c);
+  const base={'Lead ID':'moved','Follow-up ID':'f','History ID':'h','Done Date':'2026-11-20','Status After':'Closed',Remark:'Saved remark'};
+  const rows=[base,base,{...base,'History ID':'old','Status After':'Open'},{...base,'History ID':'foreign','Lead ID':'foreign'},{...base,'History ID':'pending','Done Date':''},{...base,'History ID':'blank',Remark:' '}];
+  const result=plain(c._todayDisqualifiedHistory_(rows,{}, {id:'owner'}));
+  assert.equal(result.length,1);
+  assert.equal(result[0]._leadDisplay['Company Name'],'Moved client');
+  assert.equal(result[0]._leadDisplay.Phone,undefined);
+  assert.equal(result[0]._retainedOwner,'owner');
+  assert.equal(c._todayDisqualifiedHistory_(rows,{}, {id:'other'}).length,0);
+  assert.equal(c._todayDisqualifiedHistory_(rows,{moved:true}, {id:'owner'}).length,0);
+  c.dqVisibleLeads_=()=>{throw Error('temporarily unavailable');};
+  assert.equal(c._todayDisqualifiedHistory_(rows,{}, {id:'owner'}).length,0);
+});
+test('closed remark stays in Working, respects owner and is never pending',()=>{
+  const f=fixture();
+  f.c._todayApply();
+  const before=card(f,'pending');
+  f.data.followupHistory.push({'Lead ID':'moved','History ID':'h','Done By':'another-actor',
+    'Created At':'2026-11-20 10:00:00','Done Date':'2026-11-20','Follow-up Type':'Call','Contact Mode':'Call Connected','Status After':'Closed',Remark:'Saved closed remark',
+    _leadDisplay:{'Company Name':'Moved client',Source:'Trade show',City:'Delhi'},_retainedOwner:'u1'});
+  f.nodes['td-user'].value='u1';f.nodes['td-group'].value='lead:Source';f.c._todayApply();
+  assert.match(f.nodes['td-tbody'].innerHTML,/Saved closed remark/);
+  assert.match(f.nodes['td-tbody'].innerHTML,/Moved client/);
+  assert.doesNotMatch(f.nodes['td-tbody'].innerHTML,/data-lead-id="moved"/);
+  assert.equal(f.data.leads.some(lead=>lead['Lead ID']==='moved'),false);
+  f.nodes['td-user'].value='';f.c._todayApply();
+  assert.equal(card(f,'pending'),before);
+  f.c._todayCardClick('pending');
+  assert.doesNotMatch(f.nodes['td-tbody'].innerHTML,/Saved closed remark/);
+});

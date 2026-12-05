@@ -243,7 +243,7 @@ function getTodayActivitySnapshotFast_(user) {
     rows = sheetApiBatchGetRows_([
       { sheetName: SHEET_NAMES.LEADS, range: 'A:AZ' },
       { sheetName: SHEET_NAMES.FOLLOWUPS, range: 'A:Q' },
-      { sheetName: SHEET_NAMES.FOLLOWUP_HISTORY, range: 'A:O' },
+      { sheetName: SHEET_NAMES.FOLLOWUP_HISTORY, range: 'A:P' },
       { sheetName: SHEET_NAMES.LEAD_ACTIVITY_LOGS, range: 'A:H' }
     ]);
   } finally { _bootstrapReadMode_ = false; }
@@ -253,18 +253,49 @@ function getTodayActivitySnapshotFast_(user) {
     .filter(_isFollowupTaskRow)
     .filter(row => !row['Lead ID'] || !!validLeadMap[row['Lead ID']])
     .map(_normalizeFollowupRow);
-  const followupHistory = _sheetApiFollowupHistoryRows_(rows[SHEET_NAMES.FOLLOWUP_HISTORY])
-    .filter(row => !row['Lead ID'] || !!validLeadMap[row['Lead ID']]);
+  const sourceHistory = _sheetApiFollowupHistoryRows_(rows[SHEET_NAMES.FOLLOWUP_HISTORY]);
+  const followupHistory = _scopeFollowupHistoryRows(
+    sourceHistory.filter(row => !row['Lead ID'] || !!validLeadMap[row['Lead ID']]), user
+  );
+  const retained = _todayDisqualifiedHistory_(sourceHistory, validLeadMap, user);
   const activityLogs = rows[SHEET_NAMES.LEAD_ACTIVITY_LOGS] || [];
 
   return {
     leads: _scopeAssignedRows(leads, user),
     followups: _scopeFollowupRows(followups, user),
-    followupHistory: _scopeFollowupHistoryRows(followupHistory, user),
+    followupHistory: followupHistory.concat(retained),
     activityLogs: _scopeActivityLogRows(activityLogs, user),
     source: 'sheets-api',
     fetchedAt: now()
   };
+}
+
+// The transfer keeps original history but removes the tasks and lead from the
+// active sheets. Recover only completed remarks for DQ leads this user may see.
+function _todayDisqualifiedHistory_(history, validLeadMap, user) {
+  const candidates = history.filter(row => row['Lead ID'] && !validLeadMap[row['Lead ID']] &&
+    row['History ID'] && row['Follow-up ID'] && row['Done Date'] &&
+    String(row['Status After'] || '').trim().toLowerCase() === 'closed' &&
+    String(row['Remark'] || '').trim());
+  if (!candidates.length || !dqEnabled_()) return [];
+  let authorized;
+  try {
+    authorized = new Map(dqVisibleLeads_(user).map(lead => [String(lead['Lead ID']), lead]));
+  } catch (error) {
+    // An unavailable central lookup must not hide ordinary live activity.
+    Logger.log('[Today] Disqualified history context unavailable.');
+    return [];
+  }
+  const seen = new Set(), retained = [];
+  for (const row of candidates) {
+    const id = String(row['History ID']), lead = authorized.get(String(row['Lead ID']));
+    if (!lead || seen.has(id)) continue;
+    seen.add(id);
+    const display = {};
+    for (const key of ['Company Name', 'City', 'Source']) display[key] = lead[key] || '';
+    retained.push({ ...row, _leadDisplay: display, _retainedOwner: lead['Assigned To'] || '' });
+  }
+  return retained;
 }
 
 function getFollowupPageSnapshotFast_(user, options) {

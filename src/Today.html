@@ -50,7 +50,7 @@ function _todayGroupFields() {
   const safe = key => key && !key.startsWith('_') && !/password|token|secret|authorization|hash/i.test(key) && !['__proto__','constructor','prototype'].includes(key);
   for (const [source, rows, config] of [
     ['activity',[...AppCache.getRows('followupHistory'),...AppCache.getRows('activityLogs'),...AppCache.getRows('followups')],App.config.followupFields || []],
-    ['lead',AppCache.getRows('leads'),App.config.leadFields || []]
+    ['lead',[...AppCache.getRows('leads'),...AppCache.getRows('followupHistory').map(row => row._leadDisplay || {})],App.config.leadFields || []]
   ]) {
     const hidden = new Set(config.filter(f => f['Is Visible'] === false || f['Is Visible'] === 'FALSE').map(f => f['Column Key']));
     const names = new Map(config.map(f => [f['Column Key'], f['Field Name']]));
@@ -69,7 +69,7 @@ function _todayGroupRows(rows, field, leadMap, userMap) {
     else if (field === 'day') value = _todayActivityDay(row['Created At'] || row['Done Date']);
     else {
       const split = field.indexOf(':'), source = field.slice(0, split), key = field.slice(split + 1);
-      const object = source === 'lead' ? leadMap[row['Lead ID']] || {} : row;
+      const object = source === 'lead' ? leadMap[row['Lead ID']] || row._leadDisplay || {} : row;
       value = Object.prototype.hasOwnProperty.call(object,key) ? object[key] : '';
       if (['Assigned To','Created By','Done By','Updated By'].includes(key)) value = userMap[value] || value;
       if (['Stage ID','Updated Stage ID'].includes(key)) value = AppLookup.stageName(value) || value;
@@ -105,14 +105,7 @@ async function loadToday(prefetched) {
   if (!(typeof PortalReadCache !== 'undefined' && PortalReadCache.enabled()) && window._todayBootstrapReuse && AppCache.isLoaded('leads') && AppCache.isLoaded('followups')) {
     window._todayBootstrapReuse = false;
     if (App.currentPage === 'today') _renderToday();
-    const need = [];
-    if (!AppCache.isLoaded('followupHistory')) need.push(_ensureCached('followupHistory', () => api.getFollowupHistory({})));
-    if (!AppCache.isLoaded('activityLogs'))    need.push(_ensureCached('activityLogs',    () => api.getLeadActivityLogs({})));
-    if (need.length) {
-      try { await Promise.all(need); } catch (e) {}
-      if (App.currentPage === 'today') _renderToday();
-    }
-    return;
+    // Reuse the initial paint, but obtain the scoped Today snapshot for closed remarks.
   }
 
   // Normal open / manual refresh: always fetch a fresh snapshot.
@@ -408,7 +401,7 @@ function _todayApply() {
   });
   const leadMap  = AppCache.getRows('leads').reduce((m, l) => { m[l['Lead ID']] = l; return m; }, Object.create(null));
   const matchUser = _todayUserMatcher(userFilter);
-  const _rowUser = r => matchUser(r['Done By']) || matchUser(r['Created By']) || matchUser(leadMap[r['Lead ID']] && leadMap[r['Lead ID']]['Assigned To']);
+  const _rowUser = r => matchUser(r['Done By']) || matchUser(r['Created By']) || matchUser(leadMap[r['Lead ID']]?.['Assigned To'] || r._retainedOwner);
 
   let history = AppCache.getRows('followupHistory').filter(r => {
     const d = _todayActivityDay(r['Created At'] || r['Done Date'] || '');
@@ -631,7 +624,7 @@ function _todayApply() {
       'Log':            { bg:'#f1f5f9', color:'#475569' }
     };
     const renderRow = r => {
-      const lead      = leadMap[r['Lead ID']] || {};
+      const lead      = leadMap[r['Lead ID']] || r._leadDisplay || {};
       const company   = escapeHtml(lead['Company Name'] || r['Lead ID'] || '—');
       const city      = lead['City'] ? escapeHtml(lead['City']) : '';
       const createdBy = r['Created By'] || r['Done By'] || '';
@@ -657,7 +650,7 @@ function _todayApply() {
       const plannedFmt = planned ? formatDate(planned) : `<span class="muted-text">—</span>`;
       const leadId    = r['Lead ID'] || '';
       const rowCls    = isMissed ? 'fu-row-overdue' : (isLog ? 'fu-row-done' : '');
-      return `<tr class="fu-row ${rowCls}" ${leadId ? `data-lead-id="${_todayEscapeAttr(leadId)}" onclick="_todayOpenLead(this.dataset.leadId)" style="cursor:pointer"` : ''}>
+      return `<tr class="fu-row ${rowCls}" ${leadId && !r._leadDisplay ? `data-lead-id="${_todayEscapeAttr(leadId)}" onclick="_todayOpenLead(this.dataset.leadId)" style="cursor:pointer"` : ''}>
         <td><div class="fu-date-sub" style="margin-top:0;font-weight:600;color:#1E293B">${doneAt}</div></td>
         <td><div class="fu-owner-cell"><span class="fu-owner-avatar">${escapeHtml(initial)}</span><span class="fu-owner-name">${escapeHtml(agentName)}</span></div></td>
         <td>
@@ -755,7 +748,7 @@ function _todayChartTrend(from, to, userFilter, typeFilter, leadMap) {
   // the rest of the page, so the line matches the cards and respects the filters.
   let rows = AppCache.getRows('followupHistory');
   const matchUser = _todayUserMatcher(userFilter);
-  if (userFilter) rows = rows.filter(r => matchUser(r['Done By']) || matchUser(r['Created By']) || (leadMap && leadMap[r['Lead ID']] && matchUser(leadMap[r['Lead ID']]['Assigned To'])));
+  if (userFilter) rows = rows.filter(r => matchUser(r['Done By']) || matchUser(r['Created By']) || matchUser(leadMap?.[r['Lead ID']]?.['Assigned To'] || r._retainedOwner));
   if (typeFilter) rows = rows.filter(r => r['Follow-up Type'] === typeFilter);
   const byDay = {};
   rows.forEach(r => { const day = _todayActivityDay(r['Created At'] || r['Done Date'] || ''); if (day) byDay[day] = (byDay[day] || 0) + 1; });
