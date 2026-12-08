@@ -16,9 +16,15 @@ test('remark form reuses its displayed snapshot, then IndexedDB, before any serv
   }
 });
 
+function assertSummary(html,connected,notPicked) {
+  assert.ok(html.includes('aria-label="Connected calls: '+connected+'"'),html);
+  assert.ok(html.includes('aria-label="Not picked calls: '+notPicked+'"'),html);
+  assert.doesNotMatch(html,/>Connected:|>Not picked:/);
+}
+
 function dialogFixture(history=true) {
   const calls=[],modals=[];
-  const nodes={'#tab-history':{innerHTML:''},'#tab-log':{innerHTML:''}};
+  const nodes={'#tab-history':{innerHTML:''},'#tab-log':{innerHTML:''},'[data-lead-call-summary]':{textContent:'',innerHTML:''}};
   const overlay={isConnected:true,querySelector:s=>nodes[s]||null,remove(){this.isConnected=false;}};
   let generation=1;
   const c=vm.createContext({
@@ -30,7 +36,7 @@ function dialogFixture(history=true) {
     showModal:html=>{modals.push(html);return overlay;},hasModule:()=>true,_configOptionsMap:()=>({}),_buildFollowupContext:()=>({}),
     safeColor:()=>'',escapeHtml:String,leadPriorityLabel:String,buildLeadCustomFieldSummary:()=>'',_canAddFollowup:()=>false,_isNBDPortal:()=>false,
     _isArchivedLeadForUI:()=>false,buildLeadFormHTML:()=>'',_mountFsrVisitHistory:()=>{},initLeadCustomFields:()=>{},_initStateCityDropdowns:()=>{},
-    renderIcons:()=>{},icon:()=>'',_followupHistoryTable:rows=>'history:'+JSON.stringify(rows),_activityLogTable:rows=>'logs:'+JSON.stringify(rows)
+    renderIcons:()=>{},icon:name=>'<i data-lucide="'+name+'"></i>',_followupHistoryTable:rows=>'history:'+JSON.stringify(rows),_activityLogTable:rows=>'logs:'+JSON.stringify(rows)
   });
   vm.runInContext(read('src/LeadFormShared.html').split('function buildLeadFormHTML')[0].replace('<script>',''),c);
   vm.runInContext(read('src/LeadDetail.html').replace(/^<script>\s*/,'').replace(/<\/script>\s*$/,''),c);
@@ -113,5 +119,94 @@ test('late history cannot update a dismissed dialog or changed session',async()=
     if(reason==='closed') f.overlay.remove();else f.invalidate();
     release([{Discussion:'Late data'}]);await new Promise(setImmediate);
     assert.equal(f.nodes['#tab-history'].innerHTML,'');
+    assert.equal(f.nodes['[data-lead-call-summary]'].textContent,'');
   }
+});
+
+test('lead title counts only this client calls, excluding WhatsApp and duplicate history',async()=>{
+  const f=dialogFixture();
+  const event=(id,mode,leadId='lead')=>({'History ID':id,'Lead ID':leadId,'Contact Mode':mode});
+  f.c._fuPageSnapshot.followupHistory=[event('c1','Call Connected'),event('c1','Call Connected'),event('c2','Call Connected'),event('n1','Not Picked'),event('w1','WhatsApp Chat'),event('other','Call Connected','another-lead')];
+  f.c.api.getFollowupHistory=()=>new Promise(()=>{});
+  await f.c.openLeadDetail('lead');
+  assert.match(f.modals[0],/<h2[^>]*>Client <span[^>]*data-lead-call-summary/);
+  assertSummary(f.modals[0],2,1);
+  assert.match(f.modals[0],/data-lucide="phone"/);
+  assert.match(f.modals[0],/data-lucide="phone-missed"/);
+  assert.match(f.modals[0],/color:#16a34a/);
+  assert.match(f.modals[0],/color:#dc2626/);
+  assertSummary(f.c._leadDetailCallSummary([event('zero','Call Connected','001')],'1'),0,0);
+});
+
+test('title call counts refresh with history and show zero only after an empty response',async()=>{
+  const f=dialogFixture(false);let finish;
+  f.c.api.getFollowupHistory=()=>new Promise(resolve=>finish=resolve);
+  await f.c.openLeadDetail('lead');await new Promise(setImmediate);
+  assertSummary(f.modals[0],'loading','loading');
+  finish([]);await new Promise(setImmediate);
+  assertSummary(f.nodes['[data-lead-call-summary]'].innerHTML,0,0);
+
+  const cached=dialogFixture();
+  cached.c.api.getFollowupHistory=async()=>[{'Lead ID':'lead','Contact Mode':'Not Picked'}];
+  await cached.c.openLeadDetail('lead');await new Promise(setImmediate);
+  assertSummary(cached.nodes['[data-lead-call-summary]'].innerHTML,0,1);
+});
+
+test('title call counts use the lead endpoint when Followups permission is absent',async()=>{
+  const f=dialogFixture(false);f.c.hasModule=()=>false;
+  f.c.api.getLead=async id=>{assert.equal(id,'lead');return {followupHistory:[{'Lead ID':'lead','Contact Mode':'Call Connected'}]};};
+  await f.c.openLeadDetail('lead');await new Promise(setImmediate);
+  assertSummary(f.nodes['[data-lead-call-summary]'].innerHTML,1,0);
+});
+
+test('failed history shows unavailable counts instead of a misleading zero',async()=>{
+  const f=dialogFixture(false);f.c.api.getFollowupHistory=async()=>{throw Error('Offline');};
+  await f.c.openLeadDetail('lead');await new Promise(setImmediate);
+  assert.equal(f.nodes['[data-lead-call-summary]'].textContent,'· Call counts unavailable');
+});
+
+function followupSummaryFixture() {
+  const f=dialogFixture();
+  vm.runInContext(read('src/FollowupForms.html').replace(/^<script>\s*/,'').replace(/<\/script>\s*$/,''),f.c);
+  f.host=f.nodes['[data-lead-call-summary]'];
+  return f;
+}
+
+test('follow-up counts display cached history immediately and refresh only the selected lead',async()=>{
+  const f=followupSummaryFixture();let finish;
+  f.c.api.getFollowupHistory=filter=>{assert.equal(filter.leadId,'lead');return new Promise(resolve=>finish=resolve);};
+  const loading=f.c._refreshFollowupCallSummary(f.overlay,'lead',{followupHistory:[
+    {'Lead ID':'lead','Contact Mode':'Call Connected'},
+    {'Lead ID':'other','Contact Mode':'Not Picked'}
+  ]});
+  assertSummary(f.host.innerHTML,1,0);
+  finish([{'Lead ID':'lead','Contact Mode':'Not Picked'}]);await loading;
+  assertSummary(f.host.innerHTML,0,1);
+});
+
+test('switching or clearing the follow-up client ignores late call counts',async()=>{
+  const f=followupSummaryFixture(),pending={};
+  f.c.api.getFollowupHistory=({leadId})=>new Promise(resolve=>pending[leadId]=resolve);
+  const first=f.c._refreshFollowupCallSummary(f.overlay,'first');await new Promise(setImmediate);
+  const second=f.c._refreshFollowupCallSummary(f.overlay,'second');await new Promise(setImmediate);
+  pending.second([]);await second;
+  pending.first([{'Lead ID':'first','Contact Mode':'Call Connected'}]);await first;
+  assertSummary(f.host.innerHTML,0,0);
+  const third=f.c._refreshFollowupCallSummary(f.overlay,'third');await new Promise(setImmediate);
+  await f.c._refreshFollowupCallSummary(f.overlay,'');
+  pending.third([{'Lead ID':'third','Contact Mode':'Not Picked'}]);await third;
+  assert.equal(f.host.hidden,true);assert.equal(f.host.innerHTML,'');
+});
+
+test('follow-up count refresh respects dismissal, session changes and failed reads',async()=>{
+  for(const change of [f=>f.overlay.remove(),f=>f.invalidate()]) {
+    const f=followupSummaryFixture();let finish;
+    f.c.api.getFollowupHistory=()=>new Promise(resolve=>finish=resolve);
+    const loading=f.c._refreshFollowupCallSummary(f.overlay,'lead');await new Promise(setImmediate);
+    change(f);finish([]);await loading;
+    assertSummary(f.host.innerHTML,'loading','loading');
+  }
+  const f=followupSummaryFixture();f.c.api.getFollowupHistory=async()=>{throw Error('Offline');};
+  await f.c._refreshFollowupCallSummary(f.overlay,'lead');
+  assert.equal(f.host.textContent,'· Call counts unavailable');
 });

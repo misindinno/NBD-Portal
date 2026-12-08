@@ -99,7 +99,7 @@ test('CS checks only company name for preview, locked creation and edits', () =>
   assert.equal(ctx._leadDuplicateMessage_(different, ''), '');
   assert.equal(ctx._insertLeadMasterRowBlockingDuplicates_(different).success, true);
   assert.equal(ctx.checkLeadDuplicates('', '', '', '  ANOTHER   COMPANY ').length, 1);
-  assert.match(ctx._leadDuplicateMessage_({ 'Company Name': 'another company' }, ''), /company already exists/);
+  assert.match(ctx._leadDuplicateMessage_({ 'Company Name': 'another company' }, ''), /client and product already exist/);
   assert.equal(ctx._leadDuplicateMessage_(different, 'new-id'), '');
   assert.equal(ctx.checkLeadDuplicates('', '', 'new-id', 'Another company').length, 0);
   assert.equal(ctx._insertLeadMasterRowBlockingDuplicates_({ ...different, 'Lead ID': 'third-id', Phone: '7777777777' }).success, false);
@@ -112,12 +112,12 @@ test('CS bulk checks name only against existing records and within pasted rows',
   const map = { phone: { '123': 'old-id' }, email: { 'a@test.example': 'old-id' }, company: { acme: 'old-id' } };
   const row = { 'Company Name': 'Different', Phone: '123', Email: 'a@test.example' };
   assert.equal(ctx.checkDuplicate(row, map, ''), '');
-  assert.match(ctx.checkDuplicate({ ...row, 'Company Name': ' ACME ' }, map, ''), /company/);
+  assert.match(ctx.checkDuplicate({ ...row, 'Company Name': ' ACME ' }, map, ''), /client and product/);
   assert.equal(ctx.checkDuplicate({ ...row, 'Company Name': 'Acme' }, map, 'old-id'), '');
   const batch = { phone: {}, email: {}, company: {} };
   assert.equal(ctx._bulkBatchDuplicate_(row, batch, 'create'), '');
   assert.equal(ctx._bulkBatchDuplicate_({ ...row, 'Company Name': 'Next' }, batch, 'create'), '');
-  assert.match(ctx._bulkBatchDuplicate_({ ...row, 'Company Name': ' DIFFERENT ' }, batch, 'create'), /company/);
+  assert.match(ctx._bulkBatchDuplicate_({ ...row, 'Company Name': ' DIFFERENT ' }, batch, 'create'), /client and product/);
   for (const portal of ['NBD', 'LQ', 'DEAD', 'NBD_LAMINATION', 'LQ_LAMINATION']) {
     ctx.CLIENT_CONFIG.PORTAL_KEY = portal;
     assert.match(ctx.checkDuplicate(row, map, ''), /phone/);
@@ -129,4 +129,37 @@ test('all additional numbers participate in duplicate matching without concatena
  assert.equal(ctx.checkLeadDuplicates('+91 9345678901','','','').length,1);
  assert.match(ctx._leadDuplicateMessage_({Phone:'9111111111','Alternate No':'9222222222,9345678901'}),/alternate phone/);
  assert.equal(ctx.checkLeadDuplicates('92345678909345678901','','','').length,0);
+});
+
+test('CS treats the complete client plus product name as the key in preview, create and edit', () => {
+  const { ctx, state } = setup();
+  ctx.CLIENT_CONFIG = { PORTAL_KEY: 'CS' };
+  const dublin = { ...lead, 'Company Name': 'Homex India Dublin', Email: 'same@example.test' };
+  const apple = { ...dublin, 'Lead ID': 'apple-id', 'Company Name': 'Homex India Apple Berry' };
+  state.rows = [dublin];
+  assert.equal(ctx.checkLeadDuplicates(apple.Phone, apple.Email, '', apple['Company Name']).length, 0);
+  assert.equal(ctx._insertLeadMasterRowBlockingDuplicates_(apple).success, true);
+  assert.equal(state.rows.length, 2);
+  assert.equal(ctx.checkLeadDuplicates('', '', '', '  HOMEX  INDIA APPLE BERRY ').length, 1);
+  assert.match(ctx._leadDuplicateMessage_({ ...apple, 'Company Name': ' HOMEX  INDIA DUBLIN ' }, 'apple-id'), /client and product/);
+  assert.equal(ctx._leadDuplicateMessage_(apple, 'apple-id'), '');
+  assert.equal(ctx._insertLeadMasterRowBlockingDuplicates_({ ...apple, 'Lead ID': 'duplicate-id' }).success, false);
+  assert.equal(state.rows.length, 2);
+});
+
+test('CS bulk allows different product suffixes and rejects the same full name within the batch', () => {
+  const { ctx, state } = setup();
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '../src/BulkService.js'), 'utf8'), ctx);
+  ctx.CLIENT_CONFIG = { PORTAL_KEY: 'CS' };
+  const dublin = { ...lead, 'Company Name': 'Homex India Dublin', Email: 'same@example.test' };
+  const apple = { ...dublin, 'Lead ID': 'apple-id', 'Company Name': 'Homex India Apple Berry' };
+  state.rows = [dublin];
+  const map = ctx._leadExistingDuplicateMap_('');
+  assert.equal(ctx.checkDuplicate(apple, map, ''), '');
+  ctx._bulkMarkDuplicateKeys_(map, apple, 'apple-id');
+  assert.match(ctx.checkDuplicate({ ...apple, 'Company Name': 'HOMEX INDIA APPLE BERRY' }, map, ''), /client and product/);
+  const batch = { phone: {}, email: {}, company: {} };
+  assert.equal(ctx._bulkBatchDuplicate_(dublin, batch, 'create'), '');
+  assert.equal(ctx._bulkBatchDuplicate_(apple, batch, 'create'), '');
+  assert.match(ctx._bulkBatchDuplicate_({ ...apple, 'Company Name': ' homex  india apple berry ' }, batch, 'create'), /client and product/);
 });

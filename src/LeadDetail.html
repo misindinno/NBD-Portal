@@ -95,7 +95,7 @@ async function openLeadDetail(leadId, seed) {
     const _stageVal = '<span style="display:inline-flex;align-items:center;gap:6px"><span style="width:8px;height:8px;border-radius:50%;background:' + _sc + ';flex-shrink:0;display:inline-block"></span>' + escapeHtml(stage?.['Stage Name'] || '—') + '</span>';
     const overlay = showModal(`
     <div class="modal-header">
-      <h2 style="font-size:18px;font-weight:700;color:#111827">${escapeHtml(lead['Company Name'] || lead['Client Description'] || '—')}</h2>
+      <h2 style="font-size:18px;font-weight:700;color:#111827;min-width:0;overflow-wrap:anywhere;margin-right:12px">${escapeHtml(lead['Company Name'] || lead['Client Description'] || '—')} <span data-lead-call-summary aria-live="polite" style="font-size:13px;font-weight:500;color:#6b7280">${_leadDetailCallSummary(historyPending ? null : followupHistory, leadId)}</span></h2>
       <button class="modal-close" onclick="this.closest('.modal-overlay').remove()">✕</button>
     </div>
     <div style="display:grid;grid-template-columns:1fr 1fr;gap:0;border:1px solid #e5e7eb;border-radius:10px;overflow:hidden;margin-bottom:16px;font-size:13px">
@@ -237,7 +237,12 @@ async function openLeadDetail(leadId, seed) {
       let displayed = alreadyDisplayed;
       const paint = data => {
         if (!valid()) return;
-        host.innerHTML = render(select(data) || [], tabId === 'tab-history' ? 'No follow-up history yet.' : 'No activity logs yet.', fuContext);
+        const rows = select(data) || [];
+        host.innerHTML = render(rows, tabId === 'tab-history' ? 'No follow-up history yet.' : 'No activity logs yet.', fuContext);
+        if (tabId === 'tab-history') {
+          const summary = overlay.querySelector('[data-lead-call-summary]');
+          if (summary) { summary.innerHTML = _leadDetailCallSummary(rows, leadId); renderIcons(summary); }
+        }
         renderIcons(host); displayed = true;
       };
       try {
@@ -246,7 +251,11 @@ async function openLeadDetail(leadId, seed) {
         if (saved && (select(saved.data) || []).length) paint(saved.data);
         paint(await read());
       } catch (error) {
-        if (valid() && !displayed) host.innerHTML = '<p style="padding:24px;color:#b45309">Could not load this section. Close and reopen to retry.</p>';
+        if (valid() && !displayed) {
+          host.innerHTML = '<p style="padding:24px;color:#b45309">Could not load this section. Close and reopen to retry.</p>';
+          const summary = tabId === 'tab-history' && overlay.querySelector('[data-lead-call-summary]');
+          if (summary) summary.textContent = '· Call counts unavailable';
+        }
       }
     };
     if (hasModule('Followups')) void loadSection('tab-history', 'apiGetFollowupHistory', [{leadId}], () => api.getFollowupHistory({leadId}), data => data, _followupHistoryTable, !historyPending);
@@ -257,6 +266,29 @@ async function openLeadDetail(leadId, seed) {
       logsRequested = true;
       void loadSection('tab-log', 'apiGetLeadActivityLogs', [{leadId}], () => api.getLeadActivityLogs({leadId}), data => data, _activityLogTable, !logsPending);
     };
+  }
+
+  function _leadDetailCallSummary(rows, leadId) {
+    let connected = 0, notPicked = 0;
+    const seen = new Set();
+    (rows || []).forEach(row => {
+      if (String(row['Lead ID']) !== String(leadId)) return;
+      const historyId = String(row['History ID'] || '');
+      if (historyId && seen.has(historyId)) return;
+      if (historyId) seen.add(historyId);
+      if (row['Contact Mode'] === 'Call Connected') connected++;
+      if (row['Contact Mode'] === 'Not Picked') notPicked++;
+    });
+    return [
+      ['phone', '#16a34a', 'Connected calls', connected],
+      ['phone-missed', '#dc2626', 'Not picked calls', notPicked]
+    ].map(([name, color, label, count]) => {
+      const value = rows ? count : '…';
+      const description = label + ': ' + (rows ? count : 'loading');
+      return '<span aria-hidden="true" style="color:#9ca3af;margin:0 6px">·</span>'
+        + '<span role="img" title="' + description + '" aria-label="' + description + '" style="display:inline-flex;align-items:center;gap:4px;vertical-align:middle;white-space:nowrap;color:' + color + ';font-size:13px;font-weight:600">'
+        + '<span aria-hidden="true" style="display:inline-flex">' + icon(name, 16) + '</span><span aria-hidden="true">' + value + '</span></span>';
+    }).join('');
   }
 
   function _leadDetailTabLoading() {

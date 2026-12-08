@@ -686,7 +686,7 @@ function checkDuplicate(row, existingMap, excludeLeadId) {
   const phoneHit = leadPhoneNumbers_(row).map(leadPhoneKey_).map(n => existingMap.phone[n]).find(id => id && id !== excludeLeadId);
   const emailHit = email ? existingMap.email[email] : '';
   const companyHit = company ? existingMap.company[company] : '';
-  if (_leadNameOnlyDuplicates_()) return companyHit && companyHit !== excludeLeadId ? 'Duplicate company already exists.' : '';
+  if (_leadNameOnlyDuplicates_()) return companyHit && companyHit !== excludeLeadId ? 'Duplicate client and product already exist.' : '';
   if (phoneHit && phoneHit !== excludeLeadId) return 'Duplicate phone already exists.';
   if (emailHit && emailHit !== excludeLeadId) return 'Duplicate email already exists.';
   if (companyHit && companyHit !== excludeLeadId) return 'Duplicate company already exists.';
@@ -701,7 +701,7 @@ function _bulkBatchDuplicate_(row, batchMap, mode) {
   const company = _bulkNormText_(row['Company Name']);
   if (!nameOnly && leadPhoneNumbers_(row).some(n => batchMap.phone[leadPhoneKey_(n)])) return 'Duplicate phone in pasted rows.';
   if (email && batchMap.email[email]) return 'Duplicate email in pasted rows.';
-  if (company && batchMap.company[company]) return 'Duplicate company in pasted rows.';
+  if (company && batchMap.company[company]) return nameOnly ? 'Duplicate client and product in pasted rows.' : 'Duplicate company in pasted rows.';
   if (!nameOnly) leadPhoneNumbers_(row).forEach(n => { batchMap.phone[leadPhoneKey_(n)] = true; });
   if (email) batchMap.email[email] = true;
   if (company) batchMap.company[company] = true;

@@ -45,6 +45,7 @@ function errorCodeFrom_(error) {
   const fsrError = typeof _fsrHistoryErrorInfo_ === 'function' ? _fsrHistoryErrorInfo_(error) : null;
   if (fsrError) return fsrError.code;
   const message = String(error && error.message || error || 'Unknown error');
+  if (/^duplicate lead blocked: (?:(company|phone|alternate phone|email) already exists|client and product already exist)\.$/i.test(message)) return 'VALIDATION_ERROR';
   if (/SESSION_EXPIRED/i.test(message)) return 'SESSION_EXPIRED';
   if (/ACCESS_DENIED|permission denied|not authorized/i.test(message)) return 'FORBIDDEN';
   if (/not found/i.test(message)) return 'NOT_FOUND';

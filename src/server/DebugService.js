@@ -10,6 +10,8 @@ const DIAGNOSTIC_ERROR_CACHE_TTL_SECONDS_ = 21600;
 
 function diagnosticErrorCategory_(error) {
   const message = String(error && error.message || error || '').toLowerCase();
+  // Only these fixed business messages may pass through to the client.
+  if (/^duplicate lead blocked: (?:(company|phone|alternate phone|email) already exists|client and product already exist)\.$/.test(message)) return 'VALIDATION.INVALID_INPUT';
   if (/session_expired|session expired/.test(message)) return 'AUTH.SESSION_EXPIRED';
   if (/access_denied|permission denied|not authorized|forbidden/.test(message)) return 'AUTH.FORBIDDEN';
   if (/required sheet not found|sheet.+not found/.test(message)) return 'DATA.SHEET_MISSING';

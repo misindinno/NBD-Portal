@@ -205,6 +205,9 @@ function _insertLeadMasterRowBlockingDuplicates_(leadRow) {
 }
 
 function _leadNameOnlyDuplicates_() {
+  // CS stores the client and product together in Company Name (e.g. "Homex
+  // India Dublin"). Match the complete value; never strip a product suffix.
+  // Phone/email can repeat for the same client's different products.
   return typeof CLIENT_CONFIG !== 'undefined' && String(CLIENT_CONFIG.PORTAL_KEY || '').trim().toUpperCase() === 'CS';
 }
 
@@ -250,7 +253,7 @@ function _leadDuplicateMessage_(data, excludeLeadId) {
   const altHit = leadPhoneNumbers_(data).map(leadPhoneKey_).map(n => existingMap.phone[n]).find(id => id && id !== exclude);
   const emailHit = email ? existingMap.email[email] : '';
   const companyHit = company ? existingMap.company[company] : '';
-  if (_leadNameOnlyDuplicates_()) return companyHit && companyHit !== exclude ? 'Duplicate lead blocked: company already exists.' : '';
+  if (_leadNameOnlyDuplicates_()) return companyHit && companyHit !== exclude ? 'Duplicate lead blocked: client and product already exist.' : '';
   if (phoneHit && phoneHit !== exclude) return 'Duplicate lead blocked: phone already exists.';
   if (altHit && altHit !== exclude) return 'Duplicate lead blocked: alternate phone already exists.';
   if (emailHit && emailHit !== exclude) return 'Duplicate lead blocked: email already exists.';

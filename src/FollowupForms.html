@@ -36,7 +36,7 @@ async function openFollowupForm(leadId = '', leadName = '') {
   const configOptions = _configOptionsMap(cfg._allConfigs || []);
   const overlay = showModal(`
     <div class="modal-header">
-      <h2>${leadName ? `Follow-up: ${escapeHtml(leadName)}` : 'Add Follow-up'}</h2>
+      <h2 style="min-width:0;overflow-wrap:anywhere;margin-right:12px"><span data-followup-lead-title>${selectedLeadLabel ? `Follow-up: ${escapeHtml(selectedLeadLabel)}` : 'Add Follow-up'}</span> <span data-lead-call-summary aria-live="polite"></span></h2>
       <button class="modal-close" onclick="this.closest('.modal-overlay').remove()">✕</button>
     </div>
     <form id="fu-form">
@@ -94,6 +94,14 @@ async function openFollowupForm(leadId = '', leadName = '') {
     </form>`);
 
   const fuForm = overlay.querySelector('#fu-form');
+  void _refreshFollowupCallSummary(overlay, leadId, formData);
+  overlay._refreshCallSummary = () => {
+    const selectedId = overlay.querySelector('#fu-lead-id')?.value || '';
+    const title = overlay.querySelector('[data-followup-lead-title]');
+    const label = overlay.querySelector('#fu-lead-display')?.value || '';
+    if (title) title.textContent = label ? 'Follow-up: ' + label : 'Add Follow-up';
+    void _refreshFollowupCallSummary(overlay, selectedId, _fuPageSnapshot || {});
+  };
   initFollowupCustomFields(overlay);
   _initFollowupValidator(fuForm).onSuccess(async () => {
     if (fuForm.dataset.submitting === '1') return;
@@ -133,7 +141,34 @@ async function openFollowupForm(leadId = '', leadName = '') {
   });
   initFollowupCustomFields(overlay);
   const leadInput = overlay.querySelector('#fu-lead-id');
-  if (leadInput) leadInput.addEventListener('input', () => _toggleFUStageField(!!leadInput.value.trim()));
+  if (leadInput) leadInput.addEventListener('input', () => { _toggleFUStageField(!!leadInput.value.trim()); overlay._refreshCallSummary(); });
+}
+
+async function _refreshFollowupCallSummary(overlay, leadId, snapshot = {}) {
+  const host = overlay.querySelector('[data-lead-call-summary]');
+  if (!host) return;
+  const request = {};
+  host._callSummaryRequest = request;
+  host.hidden = !leadId;
+  if (!leadId) { host.innerHTML = ''; return; }
+  const generation = typeof PagePreview !== 'undefined' ? PagePreview.generation() : null;
+  const valid = () => overlay.isConnected && host._callSummaryRequest === request
+    && (generation === null || generation === PagePreview.generation());
+  const cached = (snapshot.followupHistory || []).filter(row => String(row['Lead ID']) === String(leadId));
+  let displayed = cached.length > 0;
+  const paint = rows => { host.innerHTML = _leadDetailCallSummary(rows, leadId); renderIcons(host); };
+  paint(displayed ? cached : null);
+  try {
+    if (!displayed && typeof PagePreview !== 'undefined') {
+      const saved = await PagePreview.get('apiGetFollowupHistory', [{leadId}]);
+      if (!valid()) return;
+      if (saved?.data?.length) { paint(saved.data); displayed = true; }
+    }
+    const rows = await api.getFollowupHistory({leadId});
+    if (valid()) paint(rows || []);
+  } catch (_) {
+    if (valid() && !displayed) host.textContent = '· Call counts unavailable';
+  }
 }
 
 async function _confirmFollowupCreateReview(payload, lead) {
@@ -199,7 +234,7 @@ async function openMarkFollowupDoneForm(followupId) {
   const configOptions = _configOptionsMap(App.config._allConfigs || []);
   const leadDetailHTML = lead
     ? '<div style="display:grid;grid-template-columns:1fr 1fr;gap:6px 20px;font-size:12px;margin-bottom:10px">'
-      + '<div><div style="color:#9ca3af;font-size:10px;text-transform:uppercase;letter-spacing:.4px;font-weight:600">Company</div><div style="font-weight:600;color:#111827">' + escapeHtml(lead['Company Name']||'—') + '</div></div>'
+      + '<div style="grid-column:1/-1"><div style="color:#9ca3af;font-size:10px;text-transform:uppercase;letter-spacing:.4px;font-weight:600">Company</div><div style="font-weight:600;color:#111827;overflow-wrap:anywhere">' + escapeHtml(lead['Company Name']||'—') + ' <span data-lead-call-summary aria-live="polite"></span></div></div>'
       + '<div><div style="color:#9ca3af;font-size:10px;text-transform:uppercase;letter-spacing:.4px;font-weight:600">Contact</div><div style="font-weight:600;color:#111827">' + escapeHtml(lead['Contact Person']||'—') + '</div></div>'
       + '<div><div style="color:#9ca3af;font-size:10px;text-transform:uppercase;letter-spacing:.4px;font-weight:600">Phone</div><div style="font-weight:600;color:#111827">' + leadPhonesHTML(lead) + '</div></div>'
       + '<div><div style="color:#9ca3af;font-size:10px;text-transform:uppercase;letter-spacing:.4px;font-weight:600">Stage</div><div style="font-weight:600;color:#111827">' + escapeHtml(leadStageName) + '</div></div>'
@@ -285,6 +320,7 @@ async function openMarkFollowupDoneForm(followupId) {
     </form>`);
 
   const form = overlay.querySelector('#fu-done-form');
+  if (lead) void _refreshFollowupCallSummary(overlay, lead['Lead ID'], snapshot);
   _mountFollowupRemarkTabs(overlay, followupId);
 
   // Contact mode radio visual selection
@@ -580,6 +616,7 @@ function _selectLead(leadId, leadName) {
   const stageSelect = el('fu-stage-wrap')?.querySelector('[name="Updated Stage ID"]');
   if (stageSelect) stageSelect.innerHTML = isNbdLocked ? '<option value="">No Change</option>' : _fuNextStageOptionsHTML(leadId, leadRows);
   _toggleFUStageField(!!leadId && !isNbdLocked);
+  leadInput?.closest('.modal-overlay')?._refreshCallSummary?.();
   document.querySelectorAll('.modal-overlay')[1]?.remove();
 }
 
@@ -630,6 +667,7 @@ function _clearSelectedLead() {
   if (leadInput) leadInput.value = '';
   if (leadDisplay) leadDisplay.value = '';
   _toggleFUStageField(false);
+  leadInput?.closest('.modal-overlay')?._refreshCallSummary?.();
 }
 
 function _badgeClass(value) {
