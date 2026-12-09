@@ -9,6 +9,11 @@ function doPost(e) {
   if (e && e.parameter && e.parameter.webhook === 'ecs-query') {
     return _ecsQueryWebhook_(e.postData && e.postData.contents || '');
   }
+  // Lead intake: ?webhook=leads (auto-detect), indiamart, meta, facebook,
+  // instagram or custom-lead. The bare URL and ?webhook=callyzer stay Callyzer.
+  if (e && e.parameter && typeof _isLeadIntakeRoute_ === 'function' && _isLeadIntakeRoute_(e.parameter.webhook)) {
+    return _leadIntakeWebhook_(e);
+  }
   return withRequestContext_('callyzerWebhook', () => withServerContext_(() => {
     const startedAt = Date.now();
     const raw = e && e.postData && e.postData.contents || '';
@@ -41,6 +46,10 @@ function doPost(e) {
 function doGet(e) {
   return withServerContext_(() => {
     try {
+      // Meta Lead Ads webhook verification handshake (hub.mode/hub.verify_token/hub.challenge).
+      if (e && e.parameter && e.parameter['hub.mode'] !== undefined && typeof _leadIntakeMetaVerification_ === 'function') {
+        return _leadIntakeMetaVerification_(e.parameter);
+      }
       // Provision only the fixed, deployment-configured worker. No caller input
       // selects a workbook or invokes a transfer through this public route.
       try { if(typeof dqEnsureWorker_ === 'function') dqEnsureWorker_(); }

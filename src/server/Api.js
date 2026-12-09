@@ -641,6 +641,57 @@ function apiSaveCallWebhook(token, payload) {
   });
 }
 
+// ── Lead intake (IndiaMART / Meta / custom) administration ─────────────────
+// Every endpoint requires configuration rights; services re-check through
+// requireConfigEditor() inside the trusted write context.
+function _leadIntakeAdmin_(operation, token, fn) {
+  _currentApiToken_ = token || '';
+  return apiGuard_(operation, () => {
+    const user = _requireConfigReader();
+    return withTrustedWriteUser_(user.email, () => respond(fn(user)));
+  });
+}
+
+function apiGetLeadIntake(token, query) {
+  return _leadIntakeAdmin_('apiGetLeadIntake', token, () => _liAdminPage_(query || {}));
+}
+
+function apiSaveLeadIntakeConfig(token, config) {
+  return _leadIntakeAdmin_('apiSaveLeadIntakeConfig', token, () => _liSaveConfig_(config || {}));
+}
+
+function apiSetLeadIntakeSecret(token, payload) {
+  return _leadIntakeAdmin_('apiSetLeadIntakeSecret', token, () => _liSetSecret_(payload || {}));
+}
+
+function apiTestLeadIntake(token, payload) {
+  return _leadIntakeAdmin_('apiTestLeadIntake', token, () => _liTest_(payload || {}));
+}
+
+function apiTestLeadIntakeConnection(token) {
+  return _leadIntakeAdmin_('apiTestLeadIntakeConnection', token, () => _liMetaConnectionTest_());
+}
+
+function apiCheckLeadIntakeUrl(token, url) {
+  return _leadIntakeAdmin_('apiCheckLeadIntakeUrl', token, () => _liCheckAuth_(url || ''));
+}
+
+function apiGetLeadIntakeEvent(token, eventId, reveal) {
+  return _leadIntakeAdmin_('apiGetLeadIntakeEvent', token, () => _liEventDetail_(eventId || '', reveal === true));
+}
+
+function apiReprocessLeadIntake(token, payload) {
+  return _leadIntakeAdmin_('apiReprocessLeadIntake', token, () => _liReprocess_(payload || {}));
+}
+
+function apiRunLeadIntakeNow(token) {
+  return _leadIntakeAdmin_('apiRunLeadIntakeNow', token, () => _liRunNow_());
+}
+
+function apiBackfillMetaLeads(token, hours) {
+  return _leadIntakeAdmin_('apiBackfillMetaLeads', token, () => _liBackfillNow_(hours));
+}
+
 function apiSavePortalSettings(token, payload) {
   _currentApiToken_ = token || '';
   return apiGuard_('apiSavePortalSettings', () => {

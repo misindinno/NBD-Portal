@@ -212,3 +212,7 @@ Portal saves queue outbound FSR client updates for background delivery, so slow 
 ## Client call totals
 
 The **Client Call Totals** report uses completed follow-up history to show Call Connected and Not Picked totals per Lead ID, with WhatsApp Chat separate. It supports completion-date, user, category, status and archive filters plus a scoped CSV export. See [counting rules and local tests](docs/CLIENT_CALL_REPORT.md).
+
+## Lead intake webhooks (IndiaMART, Meta, custom)
+
+**Webhooks → Lead sources** receives leads from IndiaMART Lead Manager (Push API), Meta Lead Ads (Facebook and Instagram) and any system that POSTs JSON. Each source has its own URL (`?webhook=indiamart`, `meta`, `custom-lead`) and there is a universal `?webhook=leads` endpoint. Leads are queued, created through the normal lead rules with their first follow-up, and de-duplicated by `SOURCE:EXTERNAL_ID`, so retries never create a second lead. Enquiries from existing clients are added to that lead's activity log. Mapping, assignment, recruitment routing, dry runs, a reprocessing queue and an audit trail are all configured on that page. Apps Script cannot read Meta's signature header; see the [setup, security model and rollback](docs/LEAD_INTAKE_WEBHOOKS.md) before going live.

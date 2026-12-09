@@ -6,6 +6,7 @@ async function loadWebhooks(prefetched) {
     const data = prefetched || await pagePreviewRead('apiGetCallWebhook', [], data => loadWebhooks(data));
     if (App.currentPage !== 'webhooks') return;
     container.innerHTML = `
+      <div id="lead-intake-root"></div>
       <div class="card" style="padding:22px;margin-bottom:20px">
         <div style="display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap">
           <div><h3>Callyzer call webhook</h3><p style="color:#64748b;margin-top:6px">Add call notes, results, timings and recordings to each lead's remark history.</p></div>
@@ -40,6 +41,7 @@ async function loadWebhooks(prefetched) {
       catch (_) { input.focus(); input.select(); toast('Select and copy the webhook URL', 'info'); }
     };
     el('refresh-call-webhooks').onclick = () => loadWebhooks();
+    if (typeof loadLeadIntake === 'function') loadLeadIntake({ keepDraft: true });
     el('call-webhook-form').onsubmit = async event => {
       event.preventDefault();
       const button = event.target.querySelector('[type=submit]');
