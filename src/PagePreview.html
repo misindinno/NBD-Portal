@@ -311,7 +311,7 @@ async function preparePagePreviews(initialPage) {
   add('followups','apiGetFollowupFormData');
   if (App.user.canEditConfig) { add('config','apiGetAllStages'); add('config','apiGetAllConfigs'); add('config','apiGetAllFieldConfigs',['']); }
   if (App.user.canManageUsers) add('config','apiGetUsers');
-  const labels = {today:"Today's Activity",leads:'Leads / Pipeline',followups:'Follow-ups',calls:'Calls',callreport:'Client call totals',clientfactoryvisits:'Client / Factory visits',visitmanagement:'Visits',archive:'Archive',bulkview:'Bulk Entry',webhooks:'Webhooks',config:'Configuration'};
+  const labels = {today:"Today's Activity",leads:'Leads / Pipeline',followups:'Follow-ups',calls:'Calls',callreport:'Client call totals',clientfactoryvisits:'Client / Factory visits',visitmanagement:'Visits',archive:'Archive',bulkview:'Bulk Entry',webhooks:'Integrations',config:'Configuration'};
   pagePreviewWarmupGeneration++; pagePreviewBackgroundRunning = false;
   pagePreviewWarmup = reads.map(([fn,args,page]) => ({fn,args,page,label:labels[page] || page,state:'waiting',error:'',verifiedAt:''}));
   const first = String(initialPage || '').startsWith('followups') ? 'followups' : initialPage === 'pipeline' ? 'leads' : initialPage;

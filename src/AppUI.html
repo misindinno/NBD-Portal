@@ -451,7 +451,7 @@ const _PAGE_META = {
   clientfactoryvisits: { title: 'Client & Factory Visits', crumb: 'Client & Factory Visits' },
   visitmanagement: { title: 'Visits', crumb: 'Visits' },
   ecs: { title: 'ECS Queries', crumb: 'ECS Queries' },
-  webhooks:  { title: 'Webhooks',         crumb: 'Webhooks' },
+  webhooks:  { title: 'Integrations',     crumb: 'Integrations' },
   config:    { title: 'Config',           crumb: 'Config' },
 };
 
@@ -631,7 +631,7 @@ function renderSidebar() {
   if (u.canEditConfig || u.canManageUsers) {
     html += `<div class="nav-section">System</div>`;
     html += navItem('config', 'settings-2', 'Config');
-    if (u.canEditConfig) html += navItem('webhooks', 'webhook', 'Webhooks');
+    if (u.canEditConfig) html += navItem('webhooks', 'webhook', 'Integrations');
   }
   if (typeof SheetMirror !== 'undefined' && SheetMirror.enabled()) html += navItem('sheetdata', 'database', 'Sheet Data');
 

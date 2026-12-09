@@ -30,7 +30,7 @@ function _liSafeEqual_(given, expected) {
 // secret is configured, which stops a leaked token being used from elsewhere.
 function _liMetaRequest_(path, params, apiVersion) {
   const token = _liSecret_('META_PAGE_TOKEN');
-  if (!token) throw _liFailure_('META_TOKEN_MISSING', 'A Meta Page access token is required (Webhooks → Lead sources).', false);
+  if (!token) throw _liFailure_('META_TOKEN_MISSING', 'A Meta Page access token is required (Integrations → Meta Lead Ads).', false);
   const query = Object.assign({}, params || {}, { access_token: token });
   const appSecret = _liSecret_('META_APP_SECRET');
   if (appSecret) query.appsecret_proof = _liHex_(Utilities.computeHmacSha256Signature(token, appSecret));

@@ -1,63 +1,289 @@
 <script>
+// Integrations page (route: webhooks): one tab per integration plus the shared
+// lead queue and logs. The page frame is built once. Background syncs update only
+// the active tab, only when its data changed, and never while someone is editing,
+// so nothing disappears and reappears on every sync.
+const IntegrationsPage = { tab: 'overview', callyzer: null, callyzerError: '', pending: false, timer: null, chrome: {} };
+const INTEGRATION_TABS = [
+  { key: 'overview', label: 'Overview', icon: 'layout-dashboard' },
+  { key: 'INDIAMART', label: 'IndiaMART', icon: 'store' },
+  { key: 'META', label: 'Meta Lead Ads', icon: 'megaphone' },
+  { key: 'CUSTOM', label: 'Website & custom', icon: 'code-2' },
+  { key: 'callyzer', label: 'Callyzer calls', icon: 'phone' },
+  { key: 'queue', label: 'Lead queue', icon: 'inbox' },
+  { key: 'logs', label: 'Logs', icon: 'scroll-text' }
+];
+
 async function loadWebhooks(prefetched) {
-  const container = el('content');
-  if (!window.__PAGE_PREVIEW_READY) container.innerHTML = skeletonPage('table');
-  try {
-    const data = prefetched || await pagePreviewRead('apiGetCallWebhook', [], data => loadWebhooks(data));
-    if (App.currentPage !== 'webhooks') return;
-    container.innerHTML = `
-      <div id="lead-intake-root"></div>
-      <div class="card" style="padding:22px;margin-bottom:20px">
-        <div style="display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap">
-          <div><h3>Callyzer call webhook</h3><p style="color:#64748b;margin-top:6px">Add call notes, results, timings and recordings to each lead's remark history.</p></div>
-          <span class="badge" style="background:${data.enabled ? '#dcfce7' : '#f1f5f9'};color:${data.enabled ? '#166534' : '#475569'}">${data.enabled ? 'Enabled' : 'Paused'}</span>
-        </div>
-        <form id="call-webhook-form" style="margin-top:20px">
-          <label style="display:flex;align-items:center;gap:8px;margin-bottom:16px"><input type="checkbox" name="enabled" ${data.enabled ? 'checked' : ''}> Receive Callyzer calls</label>
-          <label for="call-webhook-url" style="display:block;margin-bottom:6px;font-weight:600">Webhook URL</label>
-          <div style="display:flex;gap:8px;flex-wrap:wrap">
-            <input id="call-webhook-url" class="form-control" readonly value="${escapeHtml(data.url)}" style="flex:1;min-width:220px">
-            <button type="button" class="btn btn-outlined" id="copy-call-webhook">Copy URL</button>
-          </div>
-          <p style="font-size:13px;color:#64748b;margin:10px 0 18px">Paste this URL in Callyzer and leave Secret blank. The bare /exec URL also works. Add the portal user ID as an employee tag. Call dates and times are shown as supplied by Callyzer; portal timezone: ${escapeHtml(data.timeZone)}.</p>
-          <button type="submit" class="btn btn-primary">Save webhook</button>
-        </form>
+  // A background preview refresh only updates data; it never rebuilds the page.
+  if (prefetched !== undefined && el('integrations-root')) {
+    IntegrationsPage.callyzer = prefetched;
+    IntegrationsPage.callyzerError = '';
+    renderIntegrations({});
+    return;
+  }
+  _ensureIntegrationsShell();
+  if (prefetched !== undefined) IntegrationsPage.callyzer = prefetched;
+  renderIntegrations({ force: true });
+  _startIntegrationsRefresh();
+  const callyzer = pagePreviewRead('apiGetCallWebhook', [], data => loadWebhooks(data))
+    .then(data => { IntegrationsPage.callyzer = data; IntegrationsPage.callyzerError = ''; renderIntegrations({}); })
+    .catch(error => {
+      if (error && error.message === 'CACHE_CANCELLED') return;
+      IntegrationsPage.callyzerError = (error && error.message) || 'Unable to load Callyzer settings.';
+      renderIntegrations({});
+    });
+  await Promise.all([callyzer, typeof loadLeadIntake === 'function' ? loadLeadIntake({}) : null]);
+}
+
+function _ensureIntegrationsShell() {
+  if (el('integrations-root')) return;
+  IntegrationsPage.chrome = {};
+  el('content').innerHTML = `
+    <div id="integrations-root">
+      <div class="int-head">
+        <div><h2>Integrations</h2><p>Connect lead sources and call tracking. Leads from every source are checked against existing clients and created with the normal lead rules and first follow-up.</p></div>
+        <div class="li-inline"><span class="li-help" id="int-updated"></span><button type="button" class="btn btn-outlined btn-sm" data-int-action="refresh">Refresh</button></div>
       </div>
-      <details class="card" style="padding:20px;margin-bottom:20px">
-        <summary style="cursor:pointer;font-weight:600">User IDs for employee tags</summary>
-        <p style="color:#64748b;font-size:13px;margin:12px 0">Use one user ID tag per employee, for example C6F91250-022A-4162-9196-44866796D14C. The id=USER_ID format also works. Other employee tags can stay.</p>
-        <div class="table-wrap"><table><thead><tr><th>User</th><th>Employee tag</th></tr></thead><tbody>
-          ${(data.users || []).map(user => `<tr><td>${escapeHtml(user.name || user.id)}</td><td><input class="form-control" readonly value="${escapeHtml(user.id)}" aria-label="User ID for ${escapeHtml(user.name || user.id)}" onclick="this.select()" style="min-width:290px"></td></tr>`).join('') || '<tr><td colspan="2">No active users.</td></tr>'}
+      <div class="tabs int-tabs" id="int-tabs" role="tablist"></div>
+      <div class="int-body" id="int-body"></div>
+      <div class="int-savebar" id="int-savebar" hidden></div>
+    </div>`;
+  const root = el('integrations-root');
+  root.addEventListener('click', event => {
+    const pageButton = event.target.closest('[data-int-action]');
+    if (pageButton && root.contains(pageButton) && !pageButton.disabled) { event.preventDefault(); _integrationAction(pageButton.dataset.intAction, pageButton); return; }
+    const leadButton = event.target.closest('[data-li-action]');
+    if (leadButton && root.contains(leadButton) && !leadButton.disabled) { event.preventDefault(); _liAction(leadButton.dataset.liAction, leadButton); }
+  });
+  root.addEventListener('change', event => _liFieldChange(event.target, false));
+  root.addEventListener('input', event => {
+    if (event.target.matches('textarea, input:not([type=checkbox]):not([type=radio])')) _liFieldChange(event.target, true);
+  });
+  // toggle does not bubble; capture keeps collapsible sections as the user left them.
+  root.addEventListener('toggle', event => {
+    const panel = event.target;
+    if (panel && panel.dataset && panel.dataset.liOpen) LeadIntakeUI.open[panel.dataset.liOpen] = panel.open;
+  }, true);
+  root.addEventListener('submit', event => {
+    if (event.target && event.target.id === 'call-webhook-form') { event.preventDefault(); _saveCallyzer(event.target); }
+  });
+  // Apply an update that arrived while the user was typing once they move on.
+  root.addEventListener('focusout', () => setTimeout(() => {
+    if (IntegrationsPage.pending && !_integrationsBusy()) renderIntegrations({});
+  }, 250));
+}
+
+function _startIntegrationsRefresh() {
+  if (IntegrationsPage.timer) return;
+  IntegrationsPage.timer = setInterval(() => {
+    if (App.currentPage !== 'webhooks' || !el('integrations-root')) {
+      clearInterval(IntegrationsPage.timer);
+      IntegrationsPage.timer = null;
+      return;
+    }
+    if (document.visibilityState === 'visible' && typeof loadLeadIntake === 'function') loadLeadIntake({});
+  }, 60000);
+}
+
+// ── Rendering ───────────────────────────────────────────────────────────────
+function _integrationsBusy() {
+  const body = el('int-body');
+  if (!body) return false;
+  const active = document.activeElement;
+  if (active && body.contains(active) && active.matches('input, textarea, select')) return true;
+  if (document.querySelector('.swal2-container')) return true;
+  const tab = IntegrationsPage.tab;
+  if (LeadIntakeUI.dirty && (tab === 'overview' || LI_SOURCE_LIST.indexOf(tab) >= 0)) return true;
+  return (tab === 'callyzer' || tab === 'queue' || tab === 'logs') && !!body.querySelector('details[open]');
+}
+
+function _integrationSignature(tab) {
+  if (tab === 'callyzer') return JSON.stringify([IntegrationsPage.callyzer, IntegrationsPage.callyzerError]);
+  const lead = _liTabSignature(tab);
+  if (tab !== 'overview') return lead;
+  const c = IntegrationsPage.callyzer;
+  return lead + JSON.stringify(c ? [c.enabled, (c.deliveries || [])[0]] : IntegrationsPage.callyzerError);
+}
+
+function renderIntegrations(options = {}) {
+  const root = el('integrations-root');
+  if (!root || App.currentPage !== 'webhooks') return;
+  renderIntegrationsChrome();
+  const body = el('int-body');
+  const tab = IntegrationsPage.tab;
+  const signature = _integrationSignature(tab);
+  if (!options.force) {
+    if (body.dataset.tab === tab && body.dataset.signature === signature) return;
+    if (_integrationsBusy()) { IntegrationsPage.pending = true; return; }
+  }
+  const sameTab = body.dataset.tab === tab;
+  const scroller = el('content');
+  const top = scroller ? scroller.scrollTop : 0, pageTop = window.scrollY;
+  body.innerHTML = _integrationTabHtml(tab);
+  body.dataset.tab = tab;
+  body.dataset.signature = signature;
+  IntegrationsPage.pending = false;
+  if (sameTab) {
+    if (scroller) scroller.scrollTop = top;
+    window.scrollTo(0, pageTop);
+  }
+  if (typeof renderIcons === 'function') renderIcons(body);
+}
+
+// Tabs, "updated" time and the save bar change in place; they never flicker.
+function renderIntegrationsChrome() {
+  const tabs = el('int-tabs');
+  if (!tabs) return;
+  const tabHtml = INTEGRATION_TABS.map(tab => `<button type="button" class="tab-btn ${IntegrationsPage.tab === tab.key ? 'active' : ''}" role="tab" aria-selected="${IntegrationsPage.tab === tab.key}" data-int-action="tab" data-tab="${tab.key}">${_liIcon(tab.icon)}<span>${escapeHtml(tab.label)}</span>${_integrationTabBadge(tab.key)}</button>`).join('');
+  if (IntegrationsPage.chrome.tabs !== tabHtml) {
+    tabs.innerHTML = tabHtml;
+    IntegrationsPage.chrome.tabs = tabHtml;
+    if (typeof renderIcons === 'function') renderIcons(tabs);
+  }
+  const updated = el('int-updated');
+  const updatedText = LeadIntakeUI.loadedAt ? 'Updated ' + LeadIntakeUI.loadedAt : '';
+  if (updated && updated.textContent !== updatedText) updated.textContent = updatedText;
+  const bar = el('int-savebar');
+  if (bar) {
+    if (bar.hidden === !!LeadIntakeUI.dirty) bar.hidden = !LeadIntakeUI.dirty;
+    if (LeadIntakeUI.dirty && !bar.innerHTML) bar.innerHTML = _liSaveBarHtml();
+  }
+}
+
+function _integrationTabBadge(key) {
+  const d = LeadIntakeUI.data;
+  if (LI_SOURCE_LIST.indexOf(key) >= 0) {
+    if (!d) return '';
+    const stats = (d.sourceStats || {})[key] || {};
+    const attention = Number(stats.failed || 0) + Number(stats.review || 0);
+    return `<span class="int-dot ${d.config.sources[key].enabled ? 'on' : ''}" title="${d.config.sources[key].enabled ? 'On' : 'Off'}"></span>${attention ? `<span class="int-count">${attention}</span>` : ''}`;
+  }
+  if (key === 'callyzer') {
+    const c = IntegrationsPage.callyzer;
+    return c ? `<span class="int-dot ${c.enabled ? 'on' : ''}" title="${c.enabled ? 'On' : 'Off'}"></span>` : '';
+  }
+  if (key === 'queue' && d) {
+    const counts = d.counts || {};
+    const attention = Number(counts.FAILED || 0) + Number(counts.review || 0);
+    const waiting = Number(counts.RECEIVED || 0) + Number(counts.RETRY_PENDING || 0) + Number(counts.PROCESSING || 0);
+    return attention ? `<span class="int-count">${attention}</span>` : waiting ? `<span class="int-count info">${waiting}</span>` : '';
+  }
+  return '';
+}
+
+function _integrationTabHtml(tab) {
+  if (tab === 'callyzer') return _callyzerTabHtml();
+  if (tab === 'queue') return _liQueueHtml();
+  if (tab === 'logs') return _liLogsHtml();
+  if (LI_SOURCE_LIST.indexOf(tab) >= 0) return _liSourceTabHtml(tab);
+  return _integrationOverviewHtml();
+}
+
+function _integrationOverviewHtml() {
+  const alerts = _liAlerts();
+  const c = IntegrationsPage.callyzer;
+  const last = c && c.deliveries && c.deliveries[0];
+  const callyzerCard = `<div class="int-card">
+      <div class="int-card-head">${_liIcon('phone')} Callyzer calls<span class="int-pill ${c && c.enabled ? 'on' : ''}">${c ? (c.enabled ? 'On' : 'Off') : '…'}</span></div>
+      <p>Adds call notes, results, timings and recordings from Callyzer to each lead's remark history.</p>
+      ${last ? `<span class="li-help">Last delivery ${escapeHtml(last.receivedAt || '')} · ${escapeHtml(last.status || (last.success ? 'Completed' : 'Failed'))}</span>` : `<span class="li-help">${c ? 'No deliveries yet.' : 'Loading…'}</span>`}
+      <div><button type="button" class="btn ${c && c.enabled ? 'btn-outlined' : 'btn-primary'} btn-sm" data-int-action="tab" data-tab="callyzer">${c && c.enabled ? 'Manage' : 'Set up'}</button></div>
+    </div>`;
+  const alertButton = alert => alert.action === 'tab'
+    ? `<button type="button" class="btn btn-outlined btn-sm" data-int-action="tab" data-tab="${escapeHtml(alert.tab)}">${escapeHtml(alert.label)}</button>`
+    : `<button type="button" class="btn btn-outlined btn-sm" data-li-action="queue-filter" data-status="${escapeHtml(alert.status || '')}" data-outcome="${escapeHtml(alert.outcome || '')}">${escapeHtml(alert.label)}</button>`;
+  return `
+    ${alerts.length ? `<div class="int-section"><h4>Needs attention</h4>${alerts.map(alert => `<div class="int-alert"><span>${escapeHtml(alert.text)}</span>${alertButton(alert)}</div>`).join('')}</div>` : ''}
+    <div class="int-cards">${LI_SOURCE_LIST.map(_liSourceCardHtml).join('')}${callyzerCard}</div>
+    <div style="margin-top:14px">${LeadIntakeUI.data && LeadIntakeUI.draft ? _liSettingsSectionHtml() : (LeadIntakeUI.error ? _liLoadingHtml() : '')}</div>`;
+}
+
+// ── Page actions ────────────────────────────────────────────────────────────
+async function _integrationAction(action, button) {
+  if (action === 'tab') {
+    IntegrationsPage.tab = button.dataset.tab;
+    renderIntegrations({ force: true });
+    const tabs = el('int-tabs');
+    if (tabs) tabs.scrollIntoView({ block: 'nearest' });
+    if (IntegrationsPage.tab === 'callyzer') _refreshCallyzer();
+    else if (typeof loadLeadIntake === 'function') loadLeadIntake({});
+    return;
+  }
+  if (action === 'refresh') {
+    const updated = el('int-updated');
+    if (updated) updated.textContent = 'Refreshing…';
+    await Promise.all([_refreshCallyzer(), typeof loadLeadIntake === 'function' ? loadLeadIntake({}) : null]);
+    renderIntegrationsChrome();
+    return;
+  }
+  if (action === 'callyzer-refresh') return _refreshCallyzer(true);
+  if (action === 'copy-callyzer') {
+    const input = el('call-webhook-url');
+    try { await navigator.clipboard.writeText(input.value); toast('Webhook URL copied'); }
+    catch (_) { input.focus(); input.select(); toast('Select and copy the webhook URL', 'info'); }
+  }
+}
+
+// ── Callyzer tab ────────────────────────────────────────────────────────────
+async function _refreshCallyzer(force) {
+  try {
+    IntegrationsPage.callyzer = await api.getCallWebhook();
+    IntegrationsPage.callyzerError = '';
+  } catch (error) {
+    IntegrationsPage.callyzerError = error.message || 'Unable to load Callyzer settings.';
+  }
+  renderIntegrations({ force: !!force && IntegrationsPage.tab === 'callyzer' });
+}
+
+async function _saveCallyzer(form) {
+  const button = form.querySelector('[type=submit]');
+  const enabled = form.elements.enabled.checked;
+  setButtonLoading(button);
+  try {
+    await api.saveCallWebhook({ enabled });
+    toast(enabled ? 'Callyzer webhook enabled' : 'Callyzer webhook paused');
+    await _refreshCallyzer(true);
+  } catch (error) { toast(error.message || 'Unable to save webhook', 'error'); }
+  finally { if (document.body.contains(button)) resetButtonLoading(button); }
+}
+
+function _callyzerTabHtml() {
+  const data = IntegrationsPage.callyzer;
+  if (!data) {
+    return IntegrationsPage.callyzerError
+      ? `<div class="int-section"><p style="color:#b91c1c">${escapeHtml(IntegrationsPage.callyzerError)}</p><button type="button" class="btn btn-outlined btn-sm" data-int-action="callyzer-refresh">Try again</button></div>`
+      : '<div class="int-section int-empty">Loading Callyzer settings…</div>';
+  }
+  const users = data.users || [];
+  return `<div class="int-source-head">
+      <div><h3>Callyzer calls <span class="int-pill ${data.enabled ? 'on' : ''}" style="vertical-align:middle">${data.enabled ? 'Receiving calls' : 'Paused'}</span></h3>
+        <p>Adds call notes, results, timings and recordings to each lead's remark history. Calls match the lead's primary and additional phone numbers.</p></div>
+    </div>
+    <div class="int-section"><h4>1 · Connect Callyzer</h4>
+      <form id="call-webhook-form">
+        <ol class="int-steps">
+          <li>Copy this URL into Callyzer's webhook settings and leave Secret blank. The bare /exec URL also works.
+            <div class="li-inline" style="margin-top:6px"><input id="call-webhook-url" class="form-control" readonly value="${escapeHtml(data.url)}" style="flex:1;min-width:220px"><button type="button" class="btn btn-outlined btn-sm" data-int-action="copy-callyzer">Copy URL</button></div></li>
+          <li>Add each employee's portal user ID as an employee tag in Callyzer (see step 2).</li>
+          <li><label style="display:inline-flex;align-items:center;gap:8px;font-weight:600"><input type="checkbox" name="enabled" ${data.enabled ? 'checked' : ''}> Receive Callyzer calls</label>
+            <button type="submit" class="btn btn-primary btn-sm" style="margin-left:8px">Save</button>
+            <div class="li-help">Call dates and times are shown as supplied by Callyzer; portal timezone: ${escapeHtml(data.timeZone)}.</div></li>
+        </ol>
+      </form>
+    </div>
+    <div class="int-section"><h4>2 · Employee tags</h4>
+      <p class="li-help">Use one user ID tag per employee, for example C6F91250-022A-4162-9196-44866796D14C. The id=USER_ID format also works; other tags can stay.</p>
+      <details class="li-card"><summary style="cursor:pointer;font-weight:600;font-size:13px">Show user IDs (${users.length})</summary>
+        <div class="table-wrap" style="margin-top:8px"><table class="li-table"><thead><tr><th>User</th><th>Employee tag</th></tr></thead><tbody>
+          ${users.map(user => `<tr><td>${escapeHtml(user.name || user.id)}</td><td><input class="form-control" readonly value="${escapeHtml(user.id)}" aria-label="User ID for ${escapeHtml(user.name || user.id)}" onclick="this.select()" style="min-width:290px"></td></tr>`).join('') || '<tr><td colspan="2">No active users.</td></tr>'}
         </tbody></table></div>
       </details>
-      <div class="card" style="padding:20px">
-        <div style="display:flex;justify-content:space-between;gap:12px;align-items:center"><h3>Recent deliveries</h3><button type="button" class="btn btn-outlined btn-sm" id="refresh-call-webhooks">Refresh</button></div>
-        <p style="font-size:13px;color:#64748b;margin:10px 0 16px">Latest 30 deliveries. Calls match primary and all additional phone numbers. Fix unmatched numbers or user tags in the source, then resend those calls.</p>
-        ${_callWebhookDeliveryHtml(data.deliveries || [])}
-      </div>`;
-    el('copy-call-webhook').onclick = async () => {
-      const input = el('call-webhook-url');
-      try { await navigator.clipboard.writeText(input.value); toast('Webhook URL copied'); }
-      catch (_) { input.focus(); input.select(); toast('Select and copy the webhook URL', 'info'); }
-    };
-    el('refresh-call-webhooks').onclick = () => loadWebhooks();
-    if (typeof loadLeadIntake === 'function') loadLeadIntake({ keepDraft: true });
-    el('call-webhook-form').onsubmit = async event => {
-      event.preventDefault();
-      const button = event.target.querySelector('[type=submit]');
-      const enabled = event.target.elements.enabled.checked;
-      setButtonLoading(button);
-      try {
-        await api.saveCallWebhook({ enabled });
-        toast(enabled ? 'Webhook enabled' : 'Webhook paused');
-        if (App.currentPage === 'webhooks') await loadWebhooks();
-      } catch (error) { toast(error.message || 'Unable to save webhook', 'error'); }
-      finally { resetButtonLoading(button); }
-    };
-    renderIcons(container);
-  } catch (error) {
-    if (App.currentPage === 'webhooks') container.innerHTML = `<div class="card" style="padding:24px">${escapeHtml(error.message || 'Unable to load webhooks')}<button class="btn btn-outlined" onclick="loadWebhooks()" style="margin-left:12px">Retry</button></div>`;
-  }
+    </div>
+    <div class="int-section"><div class="li-inline" style="justify-content:space-between"><h4 style="margin:0">Recent deliveries</h4><button type="button" class="btn btn-outlined btn-sm" data-int-action="callyzer-refresh">Refresh</button></div>
+      <p class="li-help">Latest 30 deliveries. Fix unmatched numbers or user tags in the source, then resend those calls.</p>
+      ${_callWebhookDeliveryHtml(data.deliveries || [])}
+    </div>`;
 }
 
 function _callWebhookDeliveryHtml(rows) {
@@ -88,9 +314,9 @@ async function _loadCallWebhookDelivery(summary) {
 
 async function _retryCallDeliveryUi(button) {
   setButtonLoading(button);
-  try { const result = await api.retryCallDelivery(button.dataset.deliveryId); toast(result.retried + ' call(s) queued for retry'); await loadWebhooks(); }
+  try { const result = await api.retryCallDelivery(button.dataset.deliveryId); toast(result.retried + ' call(s) queued for retry'); await _refreshCallyzer(true); }
   catch (error) { toast(error.message, 'error'); }
-  finally { resetButtonLoading(button); }
+  finally { if (document.body.contains(button)) resetButtonLoading(button); }
 }
 
 function _callRemarkHtml(row) {

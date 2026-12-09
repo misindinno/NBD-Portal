@@ -812,6 +812,35 @@ function _liAdminPage_(query) {
     counts[record.Status] = (counts[record.Status] || 0) + 1;
     if (record.Outcome === 'REVIEW') counts.review++;
   });
+  // Per-source totals and the latest events, for the Overview and source tabs.
+  const summaryKeys = ['Event ID', 'Source', 'Platform', 'External Lead ID', 'Status', 'Outcome', 'Attempts', 'Received At',
+    'Processed At', 'Lead ID', 'Error Code', 'Error', 'Detail', 'Next Attempt At', 'Deliveries'];
+  const summarize = record => {
+    const item = {};
+    summaryKeys.forEach(key => { item[key] = typeof record[key] === 'number' ? record[key] : String(record[key] || ''); });
+    return item;
+  };
+  const sourceStats = {}, recent = {};
+  LI_SOURCES_.forEach(source => {
+    sourceStats[source] = { total: 0, created: 0, existing: 0, review: 0, duplicate: 0, failed: 0, waiting: 0, lastReceivedAt: '' };
+    recent[source] = [];
+  });
+  rows.forEach(record => {
+    const stats = sourceStats[record.Source];
+    if (!stats) return;
+    stats.total++;
+    if (record.Outcome === 'CREATED') stats.created++;
+    if (record.Outcome === 'EXISTING_CLIENT') stats.existing++;
+    if (record.Outcome === 'REVIEW') stats.review++;
+    if (record.Status === 'DUPLICATE') stats.duplicate++;
+    if (record.Status === 'FAILED' && record.Outcome !== 'DISMISSED') stats.failed++;
+    if (['RECEIVED', 'RETRY_PENDING', 'PROCESSING'].indexOf(record.Status) >= 0) stats.waiting++;
+    if (String(record['Received At'] || '') > stats.lastReceivedAt) stats.lastReceivedAt = String(record['Received At'] || '');
+  });
+  for (let i = rows.length - 1; i >= 0; i--) {
+    const list = recent[rows[i].Source];
+    if (list && list.length < 5) list.push(summarize(rows[i]));
+  }
   const search = String(filters.search || '').trim().toLowerCase().slice(0, 120);
   const filtered = rows.filter(record =>
     (!filters.status || record.Status === filters.status) &&
@@ -836,7 +865,7 @@ function _liAdminPage_(query) {
     users: context.users.map(user => ({ id: user.id, name: user.name, department: user.department })),
     stages: context.stages.map(stage => ({ id: String(stage['Stage ID']), name: String(stage['Stage Name'] || ''), initial: stage['Is Initial Stage'] === true || stage['Is Initial Stage'] === 'TRUE' })),
     catalog: context.catalog, normalizedKeys: LI_NORMALIZED_KEYS_, labels: LI_NORMALIZED_LABELS_, ruleFields: LI_ASSIGNMENT_RULE_FIELDS_,
-    counts, queue: { items, page, pageSize, total: filtered.length, totalPages },
+    counts, sourceStats, recent, queue: { items, page, pageSize, total: filtered.length, totalPages },
     deliveries: _liDeliveryRows_(30), audit: _liAuditRows_(20),
     health: {
       workerInstalled: ScriptApp.getProjectTriggers().some(trigger => trigger.getHandlerFunction() === LI_WORKER_HANDLER_),

@@ -40,7 +40,7 @@ flowchart LR
 | `RETRY_PENDING` | A temporary failure. Retries back off 1, 2, 4… up to 60 minutes; Meta token problems wait 60 minutes and rate limits wait 15. |
 | `SUCCESS` | Finished. See the Outcome column. |
 | `DUPLICATE` | The same external lead was already processed. No new record was created. |
-| `FAILED` | Needs attention: validation, missing required data, a lead not found at Meta, a permission problem, or the maximum attempts reached. Retry it from **Webhooks → Lead sources → Queue & logs**. |
+| `FAILED` | Needs attention: validation, missing required data, a lead not found at Meta, a permission problem, or the maximum attempts reached. Retry it from **Integrations → Lead queue**. |
 
 | Outcome | Meaning |
 |---|---|
@@ -63,7 +63,7 @@ The base URL is the portal's web-app URL, `https://script.google.com/macros/s/<d
 | Meta verification (GET) | `<base>?webhook=meta&hub.mode=subscribe&hub.verify_token=…&hub.challenge=…` | Verify token |
 
 - Add `&format=json` to get a JSON response body. Without it the receipt is wrapped in HTML. Both are returned as a direct HTTP 200, avoiding Apps Script's ContentService redirect, which some senders do not follow.
-- The keys are shown once, when generated in **Webhooks → Lead sources**.
+- The keys are shown once, when generated on the source's tab under **Integrations**.
 
 ### Sample requests and responses
 
@@ -166,14 +166,19 @@ There are no new LEAD_MASTER columns. These sheets are created when a source is 
 
 ## Configuration
 
-**Webhooks → Lead sources** (needs configuration rights) has four tabs:
+The **Integrations** page (sidebar; needs configuration rights) has one tab per integration:
 
 | Tab | What it does |
 |---|---|
-| Sources & mapping | Integration user (an Admin or Manager who creates the leads), retention, maximum attempts, and per source: enable, URL key, lead source value, stage, unmapped-details field, company fallback, required fields, mapping, defaults and assignment. Meta also has Page IDs (required), API version, platform labels, forms, recruitment words, form and ad name lookups, and an optional 6-hourly re-check of recent leads. |
-| Queue & logs | Filter by status, source, outcome or ID. Inspect masked payloads (revealing personal data is audited), retry, create from review, dismiss, retry all failed, and process the queue now. |
-| Test & preview | Samples for each source; a dry run showing detection, the normalized lead, portal fields, assignee, existing-client match and duplicate status without writing anything; an authorised **Import as real leads** for bulk loads; Meta connection test; webhook URL authentication check. |
-| Requests & audit | Recent requests (including rejected ones) and configuration changes. |
+| Overview | What needs attention (failed or held leads, a missing integration user, Meta token problems), a card per integration with its status and counts, and the shared lead intake settings: integration user (an Admin or Manager who creates the leads), retention and maximum attempts. |
+| IndiaMART, Meta Lead Ads, Website & custom | Each source has the same sections:<br>1. **Connect:** numbered setup steps with the URL, keys and tokens.<br>2. **New leads:** lead source value, stage and assignment.<br>3. **Lead forms** (Meta only): what each form is for, recruitment words, unlisted forms, name lookups, and the optional 6-hourly re-check.<br>4. **Lead fields:** required fields, where unmapped details go, company fallback, and a collapsible mapping and defaults editor.<br>5. **Test:** a dry run or import using a sample for that source.<br>6. **Recent leads.**<br>Meta's Connect step also holds the Page IDs, verify token, connection test, missed-lead check and optional security settings. |
+| Callyzer calls | The existing Callyzer call webhook: URL, enable, employee tags and recent deliveries. |
+| Lead queue | Every lead event. Filter by status, source, outcome or ID; inspect masked payloads (revealing personal data is audited); retry, create from review, dismiss, retry all failed, and process the queue now. |
+| Logs | Recent requests (including rejected ones), a webhook URL checker and configuration changes. |
+
+**Saving.** Edits to lead source settings are kept as a draft across tabs. A save bar appears until you save or discard them.
+
+**Background syncs.** They refresh only the open tab, only when its data changed, and wait while you are typing or have unsaved edits.
 
 ### Script Properties
 
@@ -192,7 +197,7 @@ All are set from the UI. Do not edit them by hand unless you are rolling back.
 
 ## IndiaMART setup
 
-1. In the portal, open **Webhooks → Lead sources → IndiaMART**. Choose the integration user, tick **Receive IndiaMART leads**, and save.
+1. In the portal, open **Integrations**. On **Overview**, choose the integration user. On the **IndiaMART** tab, tick **Receive IndiaMART leads**, then save.
 2. Click **Generate** next to URL key and copy the full webhook URL. It is shown once.
 3. In IndiaMART **Lead Manager → Settings → Push API / CRM integration**, choose **Other**, paste the URL as the Webhook Listener URL, and confirm the OTP sent to the primary mobile.
 4. Send IndiaMART's test lead. It appears in **Queue & logs**; **Process queue now** creates it immediately.
@@ -203,7 +208,7 @@ IndiaMART treats any HTTP 200 as delivered and keeps retrying non-200 responses.
 
 1. In Meta for Developers, create or choose an app owned by the business that owns the Page. Add the **Webhooks** product.
 2. Obtain a long-lived Page access token from a person who can advertise on the Page and its ad account. It needs `leads_retrieval`, `pages_show_list`, `pages_read_engagement`, `pages_manage_metadata` and `ads_management`. Advanced access through App Review is needed if the Page belongs to another business.
-3. In the portal, open **Webhooks → Lead sources → Meta**:
+3. In the portal, open **Integrations → Meta Lead Ads**:
    1. Enter the Facebook Page IDs and save with Meta enabled.
    2. Paste the Page token (and optionally the app secret).
    3. Generate a verify token.
@@ -277,7 +282,7 @@ node --test tests/*.test.js
 
 1. Merge to `dev` and let **Dev checks** pass. Pushing to `master` runs `clasp push` to every portal's Apps Script project (head code only), so test on the portal's test deployment first.
 2. Deploy one portal with `.\deploy.ps1 -Client <client>`. This runs the preflight, push, versioned deploy and smoke check.
-3. In that portal, configure **Webhooks → Lead sources**. Saving with a source enabled creates the sheets and the one-minute trigger (`processLeadIntakeQueue_`), installed as the deploying user.
+3. In that portal, configure each source on **Integrations**. Saving with a source enabled creates the sheets and the one-minute trigger (`processLeadIntakeQueue_`), installed as the deploying user.
 4. Dry-run each sample, then send one real test lead per source before announcing the URLs.
 
 No new OAuth scopes are needed. The required scopes (`script.external_request`, `spreadsheets`, `script.scriptapp`) and the Sheets advanced service are already enabled.
