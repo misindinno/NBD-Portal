@@ -1,0 +1,274 @@
+<style>
+.hold-actions,.hold-filters {display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.hold-filters {padding:14px;border-bottom:1px solid #e6e8f0}
+.hold-filters .arch-select {min-width:120px;max-width:220px;flex:1}
+.hold-actions {flex-wrap:nowrap}
+.hold-list small,.hold-muted {display:block;color:#64748b;font-size:12px;line-height:1.5}
+.hold-list td {vertical-align:middle;max-width:290px;overflow-wrap:anywhere}
+.hold-summary {background:#fffbeb;border:1px solid #fde68a;color:#854d0e;padding:12px;border-radius:10px;margin:12px 0;line-height:1.6;overflow-wrap:anywhere}
+.hold-detail {display:grid;grid-template-columns:repeat(auto-fit,minmax(155px,1fr));gap:10px;margin:14px 0}
+.hold-detail div,.hold-event {overflow-wrap:anywhere;white-space:pre-wrap;font-size:13px}
+.hold-event {border-top:1px solid #e2e8f0;padding:10px 0;line-height:1.5}
+.hold-list .hold-selected {color:#4338ca;background:#eef2ff;border-color:#c7d2fe}
+.hold-list .arch-kpi {min-height:72px}
+.hold-list .arch-table td {white-space:normal}
+.hold-list button:disabled {opacity:.55;cursor:default}
+.hold-form .form-group {margin:12px 0}
+@media(max-width:640px){.hold-list .arch-kpis {grid-template-columns:repeat(2,1fr)}.hold-filters .arch-select {max-width:100%}.hold-list .arch-search {width:100%}}
+</style>
+<script>
+function holdText(value) { return escapeHtml(String(value ?? '')); }
+function holdOwner(id) { return (App.config.userNameMap || {})[id] || id || '—'; }
+function holdButton(lead) {
+  if (!lead || !canNavigate('holds') || (lead['Lead Status'] || 'Open') !== 'Open' ||
+    lead['NBD Lead ID'] || lead['Pushed To NBD At'] || (App.user.role === 'SALES' && lead['Assigned To'] !== App.user.id)) return '';
+  const info = {recordKey:lead['Lead ID'], owner:lead['Assigned To'], stage:lead['Stage ID'],
+    updated:lead['Updated At'], company:lead['Company Name'], due:lead['Next Follow-up Date']};
+  return `<button type="button" class="btn btn-outlined btn-sm" data-hold="${holdText(JSON.stringify(info))}"
+    onclick="holdDialog('hold',JSON.parse(this.dataset.hold),null,this.closest('.modal-overlay'))">${icon('circle-pause',15)} Hold Lead</button>`;
+}
+
+function holdHeader(title) {
+  return `<div class="modal-header"><h2>${holdText(title)}</h2><button type="button" aria-label="Close" class="modal-close" onclick="this.closest('.modal-overlay').remove()">✕</button></div>`;
+}
+
+function holdDialog(action, row, data, parent, onSaved) {
+  const holding = action === 'hold', assigning = action === 'assign';
+  const returning = action === 'return', cancelling = action === 'cancel';
+  const title = returning ? 'Return to Source' : cancelling ? (['Returned','Cancelled'].includes(row.delivery) ? 'Recover Lead' : 'Cancel Transfer') :
+    holding ? 'Hold Lead' : assigning ? 'Assign & Reopen' : 'Push to Portal';
+  const options = (items, key) => items.map(item => `<option value="${holdText(item[key])}">${holdText(item.name)}</option>`).join('');
+  const localAssign = assigning && !row.incoming;
+  let schedule = '';
+  if (localAssign) {
+    schedule = `<div class="hold-muted">Stage · ${holdText(row.stage)} &nbsp; Next follow-up · Today</div>`;
+  } else if (assigning) {
+    // The cached list may come from a prior day. Use the portal time zone.
+    const today = new Date().toLocaleDateString('sv-SE',{timeZone:'Asia/Kolkata'});
+    const last = new Date(Date.parse(today)+15*86400000).toISOString().slice(0,10);
+    schedule = `<div class="form-group"><label for="hold-date">Next follow-up *</label>
+      <input class="form-control" type="date" id="hold-date" name="date" required min="${today}" max="${last}" value="${today}"></div>`;
+  }
+  const message = returning ? 'Send this lead back for recovery in the source portal. No duplicate lead will be created here.' :
+    cancelling ? 'Restore this lead to Hold Leads here. You can then assign it or choose another portal.' :
+    localAssign ? 'The lead will reopen at its current stage with the same details. Follow-ups will be due today. If none remain, a call will be scheduled.' :
+    holding ? 'All open follow-ups will close. You can find this lead in Hold Leads.' :
+    assigning ? 'The lead will reopen with its suspended follow-ups. If none remain, a call will be scheduled.' :
+    'This lead will become read-only here. The receiving portal must assign it from Hold Leads to reopen it.';
+  const overlay = showModal(holdHeader(title) + `<form class="hold-form">
+    <strong>${holdText(row.company)}</strong>
+    <div class="hold-muted">Owner · ${holdText(holdOwner(row.owner))} &nbsp; Previous due · ${holdText(String(row.due || '—').slice(0,10))}</div>
+    <div class="hold-summary">${message}</div>
+    ${holding ? `<div class="form-group"><label for="hold-reason">Reason *</label>
+      <input class="form-control" name="reason" id="hold-reason" maxlength="160" required pattern=".*\\S.*" placeholder="Why is this lead on hold?"></div>` :
+    assigning ? `<div class="form-group"><label for="hold-user">Assign to *</label>
+      <select class="form-control" id="hold-user" name="assignee" required><option value="">Choose user</option>${options(data.users,'id')}</select></div>
+      ${schedule}` :
+    returning || cancelling ? '' : `<div class="form-group"><label for="hold-target">Destination *</label>
+      <select class="form-control" name="target" id="hold-target" required><option value="">Choose portal</option>${options(data.portals,'key')}</select></div>`}
+    <div class="form-group"><label for="hold-note">${returning ? 'Return reason *' : 'Remarks (optional)'}</label><textarea ${returning?'required':''} id="hold-note" class="form-control" name="note" maxlength="2000" rows="3"></textarea></div>
+    <div role="alert" style="color:#b91c1c"></div>
+    <div class="modal-footer"><button type="button" class="btn btn-outlined" onclick="this.closest('.modal-overlay').remove()">Cancel</button>
+      <button type="submit" class="btn btn-primary">${title}</button></div></form>`);
+  const form = overlay.querySelector('form');
+  let pending, busy = false;
+  form.querySelector('input,select').focus();
+  form.onsubmit = async event => {
+    event.preventDefault();
+    if (busy) return;
+    const fields = Object.fromEntries(new FormData(form));
+    if (holding && !fields.reason.trim()) return form.querySelector('[role=alert]').textContent = 'Enter a reason.';
+    const args = {action,...fields,...(holding ? {recordKey:row.recordKey,stage:row.stage,owner:row.owner,updated:row.updated} : {id:row.id,source:row.source})};
+    const signature = JSON.stringify(args);
+    if (pending?.signature !== signature) pending = {signature,operation:crypto.randomUUID()};
+    busy = true;
+    const submit = form.querySelector('[type=submit]');
+    submit.disabled = true;
+    submit.textContent = 'Saving…';
+    form.querySelector('[role=alert]').textContent = '';
+    let result;
+    try {
+      result = await api._authedRead('apiUpdateHoldLead',{...args,operation:pending.operation});
+    } catch (error) {
+      form.querySelector('[role=alert]').textContent = error.message || 'Unable to save. Please retry.';
+      busy = false;
+      submit.disabled = false;
+      submit.textContent = title;
+      return;
+    }
+    overlay.remove();
+    if (parent) parent.remove();
+    toast(holding ? 'Lead on hold' : returning ? 'Returned for recovery at source' : cancelling ? 'Restored to Hold Leads' :
+      assigning ? 'Lead assigned and reopened' + (result?.unmapped ? ' · Unmatched fields saved in Activity Log' : '') : 'Transferred to ' + result.destination);
+    if (holding) AppCache.removeRow('leads','Lead ID',row.recordKey);
+    AppCache.invalidate('leads');
+    AppCache.invalidate('followups');
+    if (typeof _fuPageSnapshot !== 'undefined') _fuPageSnapshot = null;
+    if (holding && typeof _onLeadsArchivedClient === 'function') _onLeadsArchivedClient([row.recordKey]);
+    if (App.currentPage === 'holds' && onSaved) onSaved(result || {});
+    else if (holding && ['leads','pipeline','today'].includes(App.currentPage)) await navigate(App.currentPage);
+  };
+}
+
+async function holdView(row) {
+  const overlay = showModal(holdHeader(row.company) + '<div data-hold-view>Loading history…</div>');
+  const body = overlay.querySelector('[data-hold-view]');
+  const args = [{source:row.source,id:row.id}];
+  const generation = PagePreview.generation();
+  const current = () => overlay.isConnected && generation === PagePreview.generation();
+  function paint(detail) {
+    if (!current()) return;
+    body.innerHTML = `<div class="hold-summary"><strong>${holdText(row.reason)}</strong> · ${holdText(row.at)} · ${holdText(holdOwner(row.by))}
+      <br>${holdText(row.notes)} ${holdText(row.transferNote)}</div>
+      <div class="hold-detail">${Object.entries(detail.contact).filter(([,v]) => v).map(([key,value]) => `<div><span class="hold-muted">${holdText(key)}</span>${holdText(value)}</div>`).join('')}</div>
+      <h3>Suspended follow-ups</h3>${detail.tasks.map(t => `<div class="hold-event">${holdText(t.type || 'Call')} · ${holdText(t.date)}<br>${holdText(t.note)}</div>`).join('') || '<p>None</p>'}
+      <h3>History</h3>${detail.history.map(item => `<div class="hold-event"><span class="hold-muted">${holdText(item.time)} · ${holdText(holdOwner(item.actor))}</span><b>${holdText(item.action)}</b><br>${holdText(item.note)}</div>`).join('') || '<p>No history</p>'}`;
+  }
+  try {
+    const saved = await PagePreview.get('apiGetHoldDetail',args).catch(() => null);
+    if (!current()) return;
+    if (saved) {
+      paint(saved.data);
+      body.insertAdjacentHTML('afterbegin','<div class="hold-muted" role="status">Saved history · Updating…</div>');
+    }
+    paint(await fetchPagePreview('apiGetHoldDetail',args));
+  } catch (error) {
+    if (current()) body.textContent = error.message;
+  }
+}
+
+async function loadHoldLeads() {
+  const content = el('content');
+  let page = content.querySelector('.hold-list');
+  if (!page) {
+    content.innerHTML = '<div class="page-shell hold-list">Loading Hold Leads…</div>';
+    page = content.firstElementChild;
+  }
+  const view = page.holdViewState || {state:'Hold',card:0,current:0};
+  page.holdViewState = view;
+  const paint = data => {
+    if (page.isConnected && App.currentPage === 'holds') renderHoldLeads(page, data, view);
+  };
+  try {
+    const data = await pagePreviewRead('apiGetHoldLeads', [], paint, {slot:'holds', current:() => page.isConnected});
+    paint(data);
+  } catch (error) {
+    if (page.isConnected && error.message !== 'CACHE_CANCELLED') page.textContent = error.message;
+  }
+}
+
+function renderHoldLeads(page, data, view) {
+  const oldForm = page.querySelector('#hold-filters');
+  const signature = JSON.stringify(data);
+  if (oldForm && view.signature === signature) return;
+  view.signature = signature;
+  const previous = oldForm ? Object.fromEntries(new FormData(oldForm)) : {};
+  const rows = data.rows.slice().sort((a,b) => String(b.at).localeCompare(String(a.at)));
+  const age = row => (Date.parse(data.today) - Date.parse(String(row.at).slice(0,10))) / 86400000;
+  const held = rows.filter(r => r.state === 'Hold');
+  const cards = [
+    ['Total on hold', () => true, 'circle-pause','total'],
+    ['Held today', row => age(row) === 0, 'calendar-days','neutral'],
+    ['Over 7 days', row => age(row) > 7, 'clock','warn'],
+    ['Over 30 days', row => age(row) > 30, 'alarm-clock','crit']
+  ];
+  const select = (key, label) => {
+    const items = [...new Set(rows.map(row => row[key]).filter(Boolean))];
+    const title = v => key === 'owner' ? holdOwner(v) : v;
+    items.sort((a,b) => String(title(a)).localeCompare(String(title(b))));
+    return `<select class="arch-select" aria-label="${label}" name="${key}"><option value="">${label}</option>${items.map(v => `<option value="${holdText(v)}">${holdText(title(v))}</option>`).join('')}</select>`;
+  };
+  page.innerHTML = `<div class="arch-controls"><div><h1 class="arch-title">Hold Leads</h1>
+    <div class="arch-sub">Follow-ups stay closed until assignment. Recover returned leads in Transferred.</div></div>
+    <button class="arch-btn" data-refresh>${icon('refresh-cw',14)} Refresh</button></div>
+    ${data.memoryOnly ? '<div class="hold-summary" role="status">Browser storage is unavailable. Showing live data for this session.</div>' : ''}
+    ${data.unavailable.length ? `<div class="hold-summary" role="alert">Could not check incoming transfers from ${holdText(data.unavailable.join(', '))}. Refresh to retry.</div>` : ''}
+    <div class="arch-kpis">${cards.map(([label,filter,ic,color],i) => `<button class="arch-kpi arch-kpi--${color}" data-age="${i}">
+      <span class="arch-kpi-ic">${icon(ic,20)}</span><span class="arch-kpi-body"><b class="arch-kpi-val">${held.filter(filter).length}</b>
+      <span class="arch-kpi-label">${label}</span></span></button>`).join('')}</div>
+    <div class="arch-card"><div class="arch-card-head"><div class="hold-actions">
+      <button class="arch-btn" data-state="Hold">On hold (${held.length})</button>
+      <button class="arch-btn" data-state="Transferred">Transferred (${rows.length-held.length})</button></div><span class="hold-muted" data-count></span></div>
+    <form id="hold-filters" class="hold-filters">
+      <label class="arch-search">${icon('search',15)}<input id="hold-search" type="search" name="q" placeholder="Company, contact or phone" aria-label="Search leads"></label>
+      ${select('owner','All owners')}${select('reason','All reasons')}${select('stage','All stages')}${select('portal','All source portals')}
+      <label>From <input type="date" class="arch-select" name="from"></label><label>To <input type="date" class="arch-select" name="to"></label>
+      <button type="button" class="arch-btn" data-clear>Clear</button>
+    </form>
+    <div class="arch-table-wrap table-wrap"><table class="arch-table"><thead><tr><th>Company</th><th>Owner / stage</th><th>Held on</th><th>Reason</th><th>Source portal</th><th>Actions</th></tr></thead><tbody></tbody></table></div>
+    <div class="arch-card-head"><button class="arch-btn" data-prev>Previous</button><span data-page></span><button class="arch-btn" data-next>Next</button></div></div>`;
+  let {state,card,current} = view;
+  const form = page.querySelector('form'), size = 25;
+  for (const [name,value] of Object.entries(previous)) {
+    const field = form.elements.namedItem(name);
+    if (field && (!field.options || [...field.options].some(opt => opt.value === value))) field.value = value;
+  }
+  function draw() {
+    const filter = Object.fromEntries(new FormData(form));
+    const matched = rows.filter(row => {
+      const day = String(row.at).slice(0,10);
+      if (row.state !== state || !cards[card][1](row)) return false;
+      if ((filter.from && day < filter.from) || (filter.to && day > filter.to)) return false;
+      if (['owner','reason','stage','portal'].some(k => filter[k] && String(row[k]) !== filter[k])) return false;
+      return [row.company,row.person,row.phone,row.notes].join(' ').toLowerCase().includes(filter.q.trim().toLowerCase());
+    });
+    current = Math.min(current, Math.max(0, Math.ceil(matched.length/size)-1));
+    Object.assign(view,{state,card,current});
+    page.querySelectorAll('[data-age]').forEach(b => b.classList.toggle('active',state === 'Hold' && Number(b.dataset.age) === card));
+    page.querySelectorAll('[data-state]').forEach(b => b.classList.toggle('hold-selected',b.dataset.state === state));
+    page.querySelector('[data-count]').textContent = matched.length + ' results';
+    page.querySelector('[data-page]').textContent = 'Page ' + (current+1) + ' of ' + Math.max(1,Math.ceil(matched.length/size));
+    page.querySelector('[data-prev]').disabled = current === 0;
+    page.querySelector('[data-next]').disabled = (current+1)*size >= matched.length;
+    page.querySelector('tbody').innerHTML = matched.slice(current*size,(current+1)*size).map(row => `<tr data-row="${holdText(row.id)}">
+      <td><b>${holdText(row.company)}</b><small>${holdText(row.person)} · ${holdText(row.phone)}</small></td>
+      <td>${holdText(holdOwner(row.owner))}<small>${holdText(row.stage)}</small></td>
+      <td>${holdText(String(row.at).slice(0,10))}<small>${holdText(holdOwner(row.by))}</small></td>
+      <td>${holdText(row.reason)}<small>${holdText(row.notes)}</small></td>
+      <td>${holdText(row.portal)}<small>${row.incoming ? 'Incoming' : row.destination ? 'Transferred to ' + holdText(row.destination) + (row.delivery ? ' · ' + holdText(row.delivery) : '') : ''}</small></td>
+      <td><div class="hold-actions"><button class="arch-btn" data-action="view">View</button>
+        ${data.manage && row.state === 'Hold' ? `<button class="btn btn-primary btn-sm" data-action="assign">Assign &amp; Reopen</button>
+        ${row.incoming ? '<button class="arch-btn" data-action="return">Return to Source</button>' : '<button class="arch-btn" data-action="push">Push to Portal</button>'}` : ''}
+        ${data.manage && row.state === 'Transferred' && row.delivery && !['Assigned','Unavailable'].includes(row.delivery) ?
+          `<button class="arch-btn" data-action="cancel">${['Returned','Cancelled'].includes(row.delivery) ? 'Recover Lead' : 'Cancel Transfer'}</button>` : ''}</div></td></tr>`).join('') ||
+        '<tr><td colspan="6" style="text-align:center;padding:40px">No leads match this view.</td></tr>';
+  }
+  form.onsubmit = e => e.preventDefault();
+  form.oninput = () => { current = 0; draw(); };
+  page.onclick = event => {
+    const button = event.target.closest('button');
+    if (!button) return;
+    const d = button.dataset;
+    if ('refresh' in d) return loadHoldLeads();
+    if (d.action) {
+      const row = rows.find(item => item.id === button.closest('tr').dataset.row);
+      if (d.action === 'view') return holdView(row);
+      return holdDialog(d.action,row,data,null,result => {
+        // Reflect confirmed writes immediately while the subscription refreshes.
+        if (!button.isConnected) return;
+        const updated = d.action === 'push' ?
+          rows.map(item => item === row ? {...item,state:'Transferred',destination:result.destination,delivery:'Pending assignment'} : item) :
+          rows.filter(item => item !== row);
+        if (d.action === 'cancel' && result.id) {
+          updated.unshift({...row,id:result.id,state:'Hold',destination:'',delivery:''});
+          Object.assign(view,{state:'Hold',card:0,current:0});
+        }
+        renderHoldLeads(page,{...data,rows:updated},view);
+      });
+    }
+    if ('prev' in d) current--;
+    else if ('next' in d) current++;
+    else {
+      current = 0;
+      card = Number(d.age || 0);
+      if (d.state) state = d.state;
+      if ('age' in d) state = 'Hold';
+      if ('clear' in d) form.reset();
+    }
+    draw();
+  };
+  draw();
+  renderIcons(page);
+}
+window.loadHoldLeads = loadHoldLeads;
+</script>

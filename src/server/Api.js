@@ -501,7 +501,7 @@ function apiGetLead(token, id) {
     const baseLead = getRowByIndexedId_(SHEET_NAMES.LEADS, 'Lead ID', id);
     const lead = baseLead ? getRowsWithCustomFieldValues_('Leads', [baseLead])[0] : null;
     const followups = _scopeFollowupRows(getFollowups({ leadId: id, includeClosed: true }), user);
-    if (!lead || (!_canReadAssignedRow(lead, user) && !followups.length)) return respond(null, 'Lead not found.');
+    if (!lead || leadOnHold_(lead) || (!_canReadAssignedRow(lead, user) && !followups.length)) return respond(null, 'Lead not found.');
     const followupHistory = _scopeFollowupHistoryRows(getFollowupHistory({ leadId: id }), user);
     const activityLogs = _scopeActivityLogRows(getLeadActivityLogs({ leadId: id }), user);
     return respond({ lead, followups, followupHistory, activityLogs });
@@ -1063,7 +1063,8 @@ function _scopeLeadLinkedRows(rows, user, actorFields) {
     .map(l => l['Lead ID']);
   const allowed = {};
   leadIds.forEach(id => allowed[id] = true);
-  return rows.filter(r => allowed[r['Lead ID']] || actorFields.some(field => r[field] === user.id));
+  return rows.filter(r => allowed[r['Lead ID']] ||
+    (!(r['Hold ID'] && r['Lead ID']) && actorFields.some(field => r[field] === user.id)));
 }
 
 function _rowMatchesDepartmentScope_(row, userMap, scope) {
@@ -1116,7 +1117,7 @@ function _buildLeadMapById_() {
 
 function _leadRows() {
   return getRowsWithCustomFieldValues_('Leads', getAllRows(SHEET_NAMES.LEADS))
-    .filter(row => !_isArchivedLead_(row));
+    .filter(row => !leadOnHold_(row) && !_isArchivedLead_(row));
 }
 
 function _leadIndexRowsForScope_() {

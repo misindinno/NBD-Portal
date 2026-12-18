@@ -13,7 +13,7 @@ function _visitIntakeEnabled_() {
 }
 function _visitPublicClients_() {
   // Public disclosure is limited to the client selector requested by the owner.
-  return getAllRows(SHEET_NAMES.LEADS).filter(r => r['Lead ID'] && r['Company Name'] && !_isArchivedLead_(r))
+  return getAllRows(SHEET_NAMES.LEADS).filter(r => r['Lead ID'] && r['Company Name'] && !leadOnHold_(r) && !_isArchivedLead_(r))
     .map(r => ({id:String(r['Lead ID']),name:String(r['Company Name'])}))
     .sort((a,b) => a.name.localeCompare(b.name));
 }

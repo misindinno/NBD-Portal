@@ -28,6 +28,7 @@ function serverFixture(count = 205) {
     },
     getStaffUserId: row => row.ID,
     getPortalSettings_: () => ({ visibleDepartments: state.departments }),
+    leadOnHold_: vm.runInNewContext(read('src/server/ArchitectureCore.js') + '\nleadOnHold_'),
     _isArchivedLead_: row => row['Is Archived'] === true,
     getSpreadsheet: () => ({ getSheetByName: () => ({}) }), normalizeSheetName: name => name,
     queryRows: () => [], applyCalculatedFields: (_name, rows) => rows,

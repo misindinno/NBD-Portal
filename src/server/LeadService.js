@@ -6,7 +6,7 @@ function getLeads() {
   const rows = isAggregatePortal()
     ? getAggregatedRows(SHEET_NAMES.LEADS)
     : getRowsWithCustomFieldValues_('Leads', getAllRows(SHEET_NAMES.LEADS));
-  return rows.filter(row => !_isArchivedLead_(row));
+  return rows.filter(row => !leadOnHold_(row) && !_isArchivedLead_(row));
 }
 
 // Lightweight lead-detail read: merge custom-field values without loading history.
@@ -320,6 +320,7 @@ function _leadIdFromPayload(data) {
 }
 
 function _prepareLeadPayload(data, stageId, existing, skipped, options) {
+  if (leadOnHold_(data) || leadOnHold_(existing)) throw new Error('Use Hold Leads to change hold status.');
   const payload = validateLeadPhones_({ ...data }, existing);
   if (Object.prototype.hasOwnProperty.call(payload, 'Alternate No') && typeof getHeaders === 'function' && !getHeaders(SHEET_NAMES.LEADS).includes('Alternate No')) safeInitHeaders(SHEET_NAMES.LEADS, ['Alternate No']);
   delete payload['__edit_scope'];
@@ -581,6 +582,7 @@ function deleteLead(leadId, email) {
   if (!result.success) throw new Error(result.error);
   const user = result.data;
   if (String(user.department || '').trim().toUpperCase() !== 'MIS') throw new Error('Permission denied. Only MIS department users can delete leads.');
+  if (leadOnHold_(getRowByIndexedId_(SHEET_NAMES.LEADS,'Lead ID',leadId))) return respond(null,'Held and transferred leads cannot be deleted.');
   const followupIds = getRowsByIndexedColumn_(SHEET_NAMES.FOLLOWUPS, 'Lead ID', leadId)
     .map(r => r['Follow-up ID'])
     .filter(Boolean);
@@ -599,6 +601,7 @@ function deleteLead(leadId, email) {
 }
 
 function _canWriteLead(lead, user) {
+  if (leadOnHold_(lead)) return false;
   return ['ADMIN', 'MANAGER'].includes(user.role) || lead['Assigned To'] === user.id;
 }
 

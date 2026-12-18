@@ -315,6 +315,7 @@ async function openMarkFollowupDoneForm(followupId) {
       ${stageFieldHTML}
       <div class="modal-footer">
         <button type="button" class="btn btn-outlined" onclick="this.closest('.modal-overlay').remove()">Cancel</button>
+        ${typeof holdButton === 'function' && !leadIsFinalStage ? holdButton(lead) : ''}
         <button type="submit" class="btn btn-primary">${icon('check-circle', 16)} Save Done</button>
       </div>
     </form>`);

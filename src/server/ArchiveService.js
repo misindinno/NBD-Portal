@@ -88,7 +88,7 @@ function getArchiveSuggestionsFast_(user, readOnly) {
 
   const leads = _scopeAssignedRows(
     (rows[SHEET_NAMES.LEADS] || []).filter(l => {
-      if (_isArchivedLead_(l)) return false;
+      if (leadOnHold_(l) || _isArchivedLead_(l)) return false;
       const stage = stageMap[String(l['Stage ID'] || '').trim()] || {};
       const isLost = _isLostArchiveLead_(l, stage);
       if (_isLeadPushedToNbd_(l) && !isLost) return false;
@@ -174,7 +174,7 @@ function getLostArchiveLeads_(user, readOnly) {
   }, {});
 
   const leads = _scopeAssignedRows((rows[SHEET_NAMES.LEADS] || []).filter(lead => {
-    if (_isArchivedLead_(lead)) return false;
+    if (leadOnHold_(lead) || _isArchivedLead_(lead)) return false;
     return _isLostArchiveLead_(lead, stageMap[String(lead['Stage ID'] || '').trim()]);
   }), user);
 
@@ -216,6 +216,7 @@ function archiveLead(leadId, reason, email, opts) {
   const lead = getRowByIndexedId_(SHEET_NAMES.LEADS, 'Lead ID', leadId);
   if (!lead) return respond(null, 'Lead not found.');
   if (!_canReadAssignedRow(lead, user)) return respond(null, 'Permission denied.');
+  if (leadOnHold_(lead)) return respond(null,'Use Hold Leads to manage this lead.');
   if (_isArchivedLead_(lead)) return respond(leadId);
   const stage = queryRows(SHEET_NAMES.STAGES, r => String(r['Stage ID'] || '').trim() === String(lead['Stage ID'] || '').trim())[0] || null;
   if (_isLeadInFinalStage_(lead) && !_isLostArchiveLead_(lead, stage)) {

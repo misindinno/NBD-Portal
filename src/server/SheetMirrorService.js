@@ -83,7 +83,7 @@ function sheetMirrorScopedRows_(user, definition, table) {
     if (!leadIds) {
       allLeads = leads();
       if (!admin) sheetMirrorUniqueIds_(allLeads, 'Lead ID');
-      allowedLeads = _scopeAssignedRows(allLeads, user).filter(row => canArchive || !leadArchiveState_(row));
+      allowedLeads = _scopeAssignedRows(allLeads, user).filter(row => !leadOnHold_(row) && (canArchive || !leadArchiveState_(row)));
       leadIds = new Set(allowedLeads.map(row => String(row['Lead ID'] || '')).filter(Boolean));
     }
     return leadIds;
@@ -95,10 +95,10 @@ function sheetMirrorScopedRows_(user, definition, table) {
     const leadMap = Object.fromEntries(allLeads.map(row => [row['Lead ID'], row]));
     return items.filter(row => {
       const lead = leadMap[row['Lead ID']];
-      if (lead && !canArchive && leadArchiveState_(lead)) return false;
+      if (leadOnHold_(lead) || (lead && !canArchive && leadArchiveState_(lead))) return false;
       if (admin) return true;
       return _hasGlobalRead(user) ? _linkedRowMatchesDepartmentScope_(row, actors, userMap, leadMap, departments)
-        : leadIds.has(String(row['Lead ID'])) || actors.some(key => String(row[key] || '') === String(user.id));
+        : leadIds.has(String(row['Lead ID'])) || (!row['Hold ID'] && actors.some(key => String(row[key] || '') === String(user.id)));
     });
   };
   let allowed;
@@ -118,7 +118,7 @@ function sheetMirrorScopedRows_(user, definition, table) {
     }
     case 'leads':
       sheetMirrorRequireColumns_(table, ['Lead ID','Assigned To']);
-      allowed = new Set(_scopeAssignedRows(rows.map(row => row.object), user).filter(row => canArchive || !leadArchiveState_(row)));
+      allowed = new Set(_scopeAssignedRows(rows.map(row => row.object), user).filter(row => !leadOnHold_(row) && (canArchive || !leadArchiveState_(row))));
       break;
     case 'followups': case 'history': case 'activity': {
       sheetMirrorRequireColumns_(table, ['Lead ID']);

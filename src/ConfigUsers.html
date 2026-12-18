@@ -1,13 +1,13 @@
 <script>
 function _ensureConfigUserHelpers() {
   if (!window.USER_MODULES) {
-    window.USER_MODULES = ['Leads','Pipeline','Followups','Reports','Archive','Config','Users','LeadForm','BulkEntry','VisitManagement','ClientFactoryVisits','ClientFactoryVisitsCreate','ClientFactoryVisitsManage'];
+    window.USER_MODULES = ['Leads','Pipeline','Followups','Reports','HoldLeads','Archive','Config','Users','LeadForm','BulkEntry','VisitManagement','ClientFactoryVisits','ClientFactoryVisitsCreate','ClientFactoryVisitsManage'];
   }
   if (!window.USER_ROLE_MODULES) {
     window.USER_ROLE_MODULES = {
-      ADMIN:   ['Leads','Pipeline','Followups','Reports','Archive','Config','Users','BulkEntry'],
-      MANAGER: ['Leads','Pipeline','Followups','Reports'],
-      SALES:   ['Leads','Pipeline','Followups'],
+      ADMIN:   ['Leads','Pipeline','Followups','Reports','HoldLeads','Archive','Config','Users','BulkEntry'],
+      MANAGER: ['Leads','Pipeline','Followups','Reports','HoldLeads'],
+      SALES:   ['Leads','Pipeline','Followups','HoldLeads'],
       USER:    ['Followups'],
       VIEWER:  ['Leads','Pipeline','Followups','Reports']
     };
@@ -47,6 +47,7 @@ function _ensureConfigUserHelpers() {
     if (moduleName === 'LeadForm') return 'Lead Form';
     if (moduleName === 'BulkEntry') return 'Bulk Entry';
     if (moduleName === 'VisitManagement') return 'Visit Management';
+    if (moduleName === 'HoldLeads') return 'Hold Leads';
     if (moduleName === 'Archive') return 'Archive';
     return moduleName;
   };

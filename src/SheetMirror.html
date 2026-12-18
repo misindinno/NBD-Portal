@@ -249,7 +249,7 @@ function createSheetMirror({ request, storage, onLock = () => {}, changed = () =
       if (!record['Lead ID']) continue;
       if (ids.has(String(record['Lead ID']))) return null;
       ids.add(String(record['Lead ID']));
-      if (['TRUE','YES','1'].includes(String(record['Is Archived'] || '').trim().toUpperCase()) || record['Archived At'] || String(record['Lead Status'] || '').trim().toLowerCase() === 'archived') continue;
+      if (['TRUE','YES','1'].includes(String(record['Is Archived'] || '').trim().toUpperCase()) || record['Archived At'] || ['archived','hold','transferred'].includes(String(record['Lead Status'] || '').trim().toLowerCase())) continue;
       data.push({...record, _previewSource:'sheet-mirror'});
     }
     // Core list fields are complete, but custom-value joins have not been read.

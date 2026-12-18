@@ -50,6 +50,7 @@ test('lead details load without any visit service and retain their history and c
     assert.ok(!names.includes('Visits') && !names.includes('StageFields'));
     return { id: 'admin', role: 'ADMIN' };
   };
+  api.leadOnHold_ = vm.runInNewContext(read('src/server/ArchitectureCore.js') + '\nleadOnHold_');
   api._canReadAssignedRow = () => true;
   api._scopeFollowupRows = rows => rows;
   api._scopeFollowupHistoryRows = rows => rows;

@@ -86,8 +86,15 @@ function saveStage(stage, email) {
     const stages = getAllStages();
     const currentIndex = stages.findIndex(s => String(s['Stage ID']) === String(stageId));
     if (currentIndex === -1) return respond(null, 'Stage not found.');
-    if (stage['Is Active'] === false || stage['Is Active'] === 'FALSE') {
-      const leads = queryRows(SHEET_NAMES.LEADS, r => String(r['Stage ID']) === String(stageId));
+    const deactivate = stage['Is Active'] === false || stage['Is Active'] === 'FALSE';
+    if (deactivate || [true,'TRUE'].includes(stage['Is Final Stage']) || /^(won|lost|disqualified)$/i.test(stage['Stage Outcome'] || '')) {
+      const affected = queryRows(SHEET_NAMES.LEADS, r => String(r['Stage ID']) === String(stageId));
+      if (affected.some(r => /^hold$/i.test(String(r['Lead Status']).trim()))) {
+        return respond(null, 'Cannot deactivate or close this stage while it has leads on hold. Reopen or transfer them first.');
+      }
+    }
+    if (deactivate) {
+      const leads = queryRows(SHEET_NAMES.LEADS, r => String(r['Stage ID']) === String(stageId) && !/^transferred$/i.test(r['Lead Status']));
       targetStage = stages.slice(0, currentIndex).reverse()
         .find(s => s['Is Active'] === true || s['Is Active'] === 'TRUE');
       if (leads.length && !targetStage) {
@@ -116,6 +123,7 @@ function saveStage(stage, email) {
 // Configuration reassignment preserves lead status, follow-ups, custom fields,
 // archive metadata, and ownership; it does not complete a sales pipeline step.
 function _moveLeadsFromInactiveStage_(leads, sourceStage, targetStage, userId) {
+  leads = leads.filter(row => !/^(hold|transferred)$/i.test(String(row['Lead Status'] || '').trim()));
   // Validate the whole group before moving any lead.
   leads.forEach(lead => _assertNonFinalLeadHasOpenFollowup_(lead, targetStage));
   const movedIds = [];

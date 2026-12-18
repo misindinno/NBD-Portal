@@ -7,7 +7,7 @@ function getLeadsPage_(user, input) {
   const filters = req.filters || {};
   const stages = getAllRows(SHEET_NAMES.STAGES);
   const stageMap = _pageRowsByKey_(stages, 'Stage ID');
-  const scoped = _scopeAssignedRows(getAllRows(SHEET_NAMES.LEADS).filter(lead => !leadArchiveState_(lead)), user).map(lead => {
+  const scoped = _scopeAssignedRows(getAllRows(SHEET_NAMES.LEADS).filter(lead => !leadOnHold_(lead) && !leadArchiveState_(lead)), user).map(lead => {
     const stage = stageMap[String(lead['Stage ID'] || '')] || {};
     return Object.assign({}, lead, {
       _lifecycleStatus: leadLifecycleStatus_(lead, stage),
@@ -365,7 +365,7 @@ function getGlobalSearch_(user, input, permissions) {
 }
 function getNavigationSummary_(user) {
   const leads = _scopeAssignedRows(
-    getAllRows(SHEET_NAMES.LEADS).filter(lead => !leadArchiveState_(lead)),
+    getAllRows(SHEET_NAMES.LEADS).filter(lead => !leadOnHold_(lead) && !leadArchiveState_(lead)),
     user
   );
   const stages = _pageRowsByKey_(getAllRows(SHEET_NAMES.STAGES), 'Stage ID');

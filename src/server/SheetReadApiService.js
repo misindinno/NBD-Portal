@@ -242,12 +242,12 @@ function getTodayActivitySnapshotFast_(user) {
   try {
     rows = sheetApiBatchGetRows_([
       { sheetName: SHEET_NAMES.LEADS, range: 'A:AZ' },
-      { sheetName: SHEET_NAMES.FOLLOWUPS, range: 'A:Q' },
+      { sheetName: SHEET_NAMES.FOLLOWUPS, range: 'A:AZ' },
       { sheetName: SHEET_NAMES.FOLLOWUP_HISTORY, range: 'A:P' },
       { sheetName: SHEET_NAMES.LEAD_ACTIVITY_LOGS, range: 'A:H' }
     ]);
   } finally { _bootstrapReadMode_ = false; }
-  const leads = (rows[SHEET_NAMES.LEADS] || []).filter(lead => !_isArchivedLead_(lead));
+  const leads = (rows[SHEET_NAMES.LEADS] || []).filter(lead => !leadOnHold_(lead) && !_isArchivedLead_(lead));
   const validLeadMap = _rowsByKey_(leads, 'Lead ID');
   const followups = (rows[SHEET_NAMES.FOLLOWUPS] || [])
     .filter(_isFollowupTaskRow)
@@ -303,7 +303,7 @@ function getFollowupPageSnapshotFast_(user, options) {
   const includeHistory = !!(options && options.includeHistory);
   const specs = [
     { sheetName: SHEET_NAMES.LEADS, range: 'A:AZ' },
-    { sheetName: SHEET_NAMES.FOLLOWUPS, range: 'A:Q' }
+    { sheetName: SHEET_NAMES.FOLLOWUPS, range: 'A:AZ' }
   ];
   if (includeHistory) specs.push({ sheetName: SHEET_NAMES.FOLLOWUP_HISTORY, range: 'A:O' });
   // One-shot, per-navigation read (not the 15s poll): use the Sheets API batchGet
@@ -313,7 +313,7 @@ function getFollowupPageSnapshotFast_(user, options) {
   let rows;
   try { rows = sheetApiBatchGetRows_(specs); }
   finally { _bootstrapReadMode_ = false; }
-  const leads = (rows[SHEET_NAMES.LEADS] || []).filter(lead => !_isArchivedLead_(lead));
+  const leads = (rows[SHEET_NAMES.LEADS] || []).filter(lead => !leadOnHold_(lead) && !_isArchivedLead_(lead));
   const validLeadMap = _rowsByKey_(leads, 'Lead ID');
   const followups = (rows[SHEET_NAMES.FOLLOWUPS] || [])
     .filter(_isFollowupTaskRow)
@@ -358,7 +358,7 @@ function _sheetApiScopeLinkedRows_(rows, user, leadMap, actorFields) {
   if (_hasAdminFullRead(user)) return rows || [];
   if (!_hasGlobalRead(user)) {
     return (rows || []).filter(row =>
-      !!leadMap[row['Lead ID']] || actorFields.some(field => _sheetApiUserValueMatches_(row[field], user))
+      !!leadMap[row['Lead ID']] || (!row['Hold ID'] && actorFields.some(field => _sheetApiUserValueMatches_(row[field], user)))
     );
   }
   const scope = _portalDepartmentScopeSet_();

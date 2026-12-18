@@ -91,6 +91,7 @@ function syncFixture() {
   });
   vm.runInContext(read('src/server/ArchitectureCore.js'), schemaContext);
   c.validateSheetHeaders_ = schemaContext.validateSheetHeaders_;
+  c.leadOnHold_ = schemaContext.leadOnHold_;
   c.now=()=> '2026-10-24 12:00:00'; c.today=()=> '2026-10-24'; c.formatDate=v=>String(v||'').slice(0,10);
   c._validateNextPlannedDateLimit_=()=>({ok:true}); c._fsrWebhookConfig_=()=>({});
   c._apiUser=()=>{if(!state.permission)throw Error('Permission denied');return state.user;};

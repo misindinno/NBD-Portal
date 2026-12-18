@@ -1,13 +1,13 @@
 // ─── AuthService.js ──────────────────────────────────────────────────────────
 
 const ROLE_PERMISSIONS = {
-  ADMIN:   ['Leads','Pipeline','Followups','Reports','Archive','Config','Users','LeadForm','BulkEntry','VisitManagement'],
-  MANAGER: ['Leads','Pipeline','Followups','Reports'],
-  SALES:   ['Leads','Pipeline','Followups'],
+  ADMIN:   ['Leads','Pipeline','Followups','Reports','HoldLeads','Archive','Config','Users','LeadForm','BulkEntry','VisitManagement'],
+  MANAGER: ['Leads','Pipeline','Followups','Reports','HoldLeads'],
+  SALES:   ['Leads','Pipeline','Followups','HoldLeads'],
   USER:    ['Followups'],
   VIEWER:  ['Leads','Pipeline','Followups','Reports']
 };
-const ALL_MODULES = ['Leads','Pipeline','Followups','Reports','Archive','Config','Users','LeadForm','BulkEntry','VisitManagement','ClientFactoryVisits','ClientFactoryVisitsCreate','ClientFactoryVisitsManage'];
+const ALL_MODULES = ['Leads','Pipeline','Followups','Reports','HoldLeads','Archive','Config','Users','LeadForm','BulkEntry','VisitManagement','ClientFactoryVisits','ClientFactoryVisitsCreate','ClientFactoryVisitsManage'];
 let TRUSTED_WRITE_EMAIL = '';
 ALL_MODULES.push('ECS','ECSEdit','ECSManage');
 

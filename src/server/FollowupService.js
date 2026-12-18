@@ -43,7 +43,7 @@ function _existingVisibleLeadIdSet_() {
     : getAllRows(SHEET_NAMES.LEADS);
   return (sourceRows || []).reduce((map, lead) => {
     const leadId = String(lead && lead['Lead ID'] || '').trim();
-    if (leadId && !_isArchivedLead_(lead)) map[leadId] = true;
+    if (leadId && !leadOnHold_(lead) && !_isArchivedLead_(lead)) map[leadId] = true;
     return map;
   }, {});
 }
@@ -149,7 +149,7 @@ function saveFollowup(data, email) {
 
 // Validate before changing an existing lead; historical/closed tasks do not count.
 function _assertNonFinalLeadHasOpenFollowup_(lead, stage) {
-  if (!lead || _isArchivedLead_(lead)) return;
+  if (!lead || leadOnHold_(lead) || _isArchivedLead_(lead)) return;
   const targetStage = stage || queryRows(SHEET_NAMES.STAGES,
     r => String(r['Stage ID']) === String(lead['Stage ID']))[0];
   if (_leadStageIsFinal_(targetStage)) return;
@@ -322,10 +322,12 @@ function markFollowupDone(followupId, data, email) {
 }
 
 function _canWriteFollowupForLead(lead, user) {
+  if (leadOnHold_(lead)) return false;
   return ['ADMIN', 'MANAGER'].includes(user.role) || lead['Assigned To'] === user.id;
 }
 
 function _canWriteFollowupRow(row, lead, user) {
+  if (leadOnHold_(lead)) return false;
   if (['ADMIN', 'MANAGER'].includes(user.role)) return true;
   if (lead) return _canWriteFollowupForLead(lead, user);
   return row['Created By'] === user.id;
@@ -416,7 +418,7 @@ function _reopenClosedNonFinalFollowupsNextMonday_() {
       skippedNoLead++;
       return;
     }
-    if (finalStageIds[String(lead['Stage ID'] || '').trim()]) {
+    if (leadOnHold_(lead) || _isArchivedLead_(lead) || finalStageIds[String(lead['Stage ID'] || '').trim()]) {
       skippedFinalStage++;
       return;
     }
@@ -571,6 +573,14 @@ function _migrateLegacyFollowupData_() {
     m[r['Log ID']] = true;
     return m;
   }, {});
+  // Earlier holds predate the task marker. Include all cycles, even after
+  // reopening, so repeated setup never fabricates a second completion.
+  const suspended = new Set();
+  if (typeof HOLD_TABLE_ !== 'undefined' && getSpreadsheet(HOLD_TABLE_).getSheetByName(HOLD_TABLE_)) {
+    getAllRows(HOLD_TABLE_).forEach(h => {
+      JSON.parse(h.Tasks || '[]').forEach(t => suspended.add(t['Follow-up ID']));
+    });
+  }
   const existingHistory = getAllRows(SHEET_NAMES.FOLLOWUP_HISTORY).reduce((m, r) => {
     m[r['History ID']] = true;
     return m;
@@ -600,6 +610,7 @@ function _migrateLegacyFollowupData_() {
     }
 
     const status = String(row['Status'] || '').toLowerCase();
+    if (row['Hold ID'] || suspended.has(id)) return;
     const looksClosed = status === 'closed' || row['Outcome'] || row['Done Date'];
     if (!looksClosed) return;
     const historyId = 'LEGACY-' + id;

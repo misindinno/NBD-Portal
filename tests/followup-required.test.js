@@ -8,6 +8,7 @@ const read = file => fs.readFileSync(path.join(__dirname, '../src/server', file)
 function setup(rows = [], final = false) {
   const ctx = vm.createContext({
     SHEET_NAMES: { FOLLOWUPS: 'followups', STAGES: 'stages' },
+    leadOnHold_: vm.runInNewContext(read('ArchitectureCore.js') + '\nleadOnHold_'),
     _isArchivedLead_: lead => lead['Is Archived'] === true,
     _leadStageIsFinal_: stage => !!stage?.['Is Final Stage'],
     queryRows: () => [{ 'Is Final Stage': final }],

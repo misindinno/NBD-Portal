@@ -63,7 +63,7 @@ function leadCacheIdentity_(user) {
 function leadCacheRows_(user) {
   // Scope base rows BEFORE merging read-only custom values. Do not use _leadRows:
   // its compatibility custom-field reader can initialize tables on a read.
-  const base = _scopeAssignedRows(getAllRows(SHEET_NAMES.LEADS).filter(row => !_isArchivedLead_(row)), user);
+  const base = _scopeAssignedRows(getAllRows(SHEET_NAMES.LEADS).filter(row => !leadOnHold_(row) && !_isArchivedLead_(row)), user);
   const rows = getRowsWithCustomFieldValuesReadOnly_('Leads', base);
   const ids = new Set();
   return rows.map(row => {

@@ -6,6 +6,7 @@ const PAGE_PREVIEW_READS = new Set([
   'apiGetDisqualified','apiGetDisqualifiedDetail','apiGetCentralArchiveDetail',
   'apiGetLeads','apiGetTodayActivitySnapshot','apiGetFollowupPageSnapshot',
   'apiGetArchiveData','apiGetArchiveSuggestions','apiGetLostArchiveLeads',
+  'apiGetHoldLeads','apiGetHoldDetail',
   'apiGetCallLogs','apiGetClientCallReport','apiClientFactoryVisitList',
   'apiClientFactoryVisitOptions','apiVisitManagement','apiGetBulkConfig',
   'apiGetAllStages','apiGetAllConfigs','apiGetAllFieldConfigs','apiGetCallWebhook',
@@ -32,6 +33,7 @@ function pagePreviewSafe(value) {
 function createPagePreviewCache({ storage, fallback = async () => null, now = () => Date.now() }) {
   let identity = null, epoch = 0;
   const memory = new Map();
+  const invalidated = new Set();
   const writes = new Map();
   const same = other => identity && other && ['schema','portal','user','scope'].every(key => identity[key] === other[key]);
   const keyFor = (endpoint, args) => JSON.stringify([identity.schema, identity.portal, identity.user, 'page-preview', endpoint,
@@ -42,12 +44,14 @@ function createPagePreviewCache({ storage, fallback = async () => null, now = ()
     try { return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify(pagePreviewCanonical(value))))), b => b.toString(16).padStart(2,'0')).join(''); }
     catch (_) { return ''; }
   }
-  function bind(value) { epoch++; memory.clear(); if (storage.cancel) storage.cancel(); identity = value && value.portal && value.user && /^[a-f0-9]{64}$/.test(value.scope) ? { ...value } : null; }
+  function bind(value) { epoch++; memory.clear(); invalidated.clear(); if (storage.cancel) storage.cancel(); identity = value && value.portal && value.user && /^[a-f0-9]{64}$/.test(value.scope) ? { ...value } : null; }
   async function get(endpoint, args) {
     if (!identity || !PAGE_PREVIEW_READS.has(endpoint)) return null;
     const session = epoch, context = { ...identity }, query = requestKey(args);
     const remembered = memory.get(endpoint + query);
     if (remembered && now() - Date.parse(remembered.verifiedAt) < 7 * 86400000) return structuredClone(remembered);
+    // A confirmed write supersedes old page, module and mirror snapshots.
+    if (invalidated.has(keyFor(endpoint,args))) return null;
     const cached = await safe('get', keyFor(endpoint, args));
     if (session !== epoch) return null;
     if (cached && cached.complete === true && same(cached.identity) && cached.requestKey === query &&
@@ -94,12 +98,27 @@ function createPagePreviewCache({ storage, fallback = async () => null, now = ()
     const safeData = clean(endpoint === 'apiGetUsers' && Array.isArray(data)
       ? data.map(row => Object.fromEntries(Object.entries(row).filter(([key]) => staffFields.has(key)))) : data);
     if (!identity || generation !== epoch || !pagePreviewSafe(safeData)) throw new Error('Page data could not be stored safely.');
-    await put(endpoint, args, safeData, generation, verifiedAt);
-    const stored = await safe('get', keyFor(endpoint, args));
-    if (generation !== epoch) throw new Error('CACHE_CANCELLED');
+    const holdRead = endpoint === 'apiGetHoldLeads' || endpoint === 'apiGetHoldDetail';
     const query = requestKey(args);
-    if (!stored || !same(stored.identity) || stored.requestKey !== query || !stored.complete ||
-        !stored.digest || stored.digest !== await digest({ scope: identity.scope, query, data: stored.data })) throw new Error('IndexedDB could not save this page. Free browser storage and retry.');
+    let stored;
+    try {
+      await put(endpoint, args, safeData, generation, verifiedAt);
+      stored = await safe('get', keyFor(endpoint, args));
+      if (generation !== epoch) throw new Error('CACHE_CANCELLED');
+      if (!stored || !same(stored.identity) || stored.requestKey !== query || !stored.complete ||
+          !stored.digest || stored.digest !== await digest({ scope: identity.scope, query, data: stored.data })) {
+        throw new Error('IndexedDB could not save this page. Free browser storage and retry.');
+      }
+      if (generation !== epoch) throw new Error('CACHE_CANCELLED');
+      invalidated.delete(keyFor(endpoint,args));
+    } catch (error) {
+      // A live authorized response is still usable when storage is blocked.
+      // Never fall back to an unverified disk row or a cancelled session.
+      if (!holdRead || generation !== epoch || !identity || error.message === 'CACHE_CANCELLED') throw error;
+      invalidated.add(keyFor(endpoint,args));
+      stored = {data:{...safeData,memoryOnly:true},verifiedAt:new Date(now()).toISOString()};
+    }
+    if (generation !== epoch) throw new Error('CACHE_CANCELLED');
     const result = { data: structuredClone(stored.data), verifiedAt: stored.verifiedAt };
     memory.set(endpoint + query, result);
     if (memory.size > 48) memory.delete(memory.keys().next().value);
@@ -108,7 +127,15 @@ function createPagePreviewCache({ storage, fallback = async () => null, now = ()
   return { bind, get, put, capture, handles: endpoint => !!identity && PAGE_PREVIEW_READS.has(endpoint), generation: () => epoch, enabled: () => !!identity,
     // Keep the last complete disk generation as a labelled preview while a write
     // is reconciled. Authorization loss uses reset + the shared private DB purge.
-    async invalidate() { epoch++; memory.clear(); if (storage.cancel) storage.cancel(); },
+    async invalidate(discard = []) {
+      epoch++; memory.clear();
+      if (storage.cancel) storage.cancel();
+      if (identity) await Promise.all(discard.map(([endpoint,args]) => {
+        const key=keyFor(endpoint,args);
+        invalidated.add(key);
+        return safe('remove',key);
+      }));
+    },
     reset() { bind(null); }
   };
 }
@@ -301,6 +328,7 @@ async function preparePagePreviews(initialPage) {
   const add = (page, fn, args = []) => { if (canNavigate(page)) reads.push([fn, args, page]); };
   add('today','apiGetTodayActivitySnapshot'); add('leads','apiGetLeads');
   add('disqualified','apiGetDisqualified');
+  add('holds','apiGetHoldLeads');
   add('followups','apiGetFollowupPageSnapshot',[{includeHistory:true}]);
   add('calls','apiGetCallLogs',[{search:'',from:'',to:'',caller:'all',type:'all',leadId:'',status:'all',page:1}]);
   add('callreport','apiGetClientCallReport',[{page:1}]);
@@ -311,7 +339,7 @@ async function preparePagePreviews(initialPage) {
   add('followups','apiGetFollowupFormData');
   if (App.user.canEditConfig) { add('config','apiGetAllStages'); add('config','apiGetAllConfigs'); add('config','apiGetAllFieldConfigs',['']); }
   if (App.user.canManageUsers) add('config','apiGetUsers');
-  const labels = {today:"Today's Activity",leads:'Leads / Pipeline',followups:'Follow-ups',calls:'Calls',callreport:'Client call totals',clientfactoryvisits:'Client / Factory visits',visitmanagement:'Visits',archive:'Archive',bulkview:'Bulk Entry',webhooks:'Integrations',config:'Configuration'};
+  const labels = {today:"Today's Activity",leads:'Leads / Pipeline',followups:'Follow-ups',calls:'Calls',callreport:'Client call totals',clientfactoryvisits:'Client / Factory visits',visitmanagement:'Visits',holds:'Hold Leads',archive:'Archive',bulkview:'Bulk Entry',webhooks:'Integrations',config:'Configuration'};
   pagePreviewWarmupGeneration++; pagePreviewBackgroundRunning = false;
   pagePreviewWarmup = reads.map(([fn,args,page]) => ({fn,args,page,label:labels[page] || page,state:'waiting',error:'',verifiedAt:''}));
   const first = String(initialPage || '').startsWith('followups') ? 'followups' : initialPage === 'pipeline' ? 'leads' : initialPage;

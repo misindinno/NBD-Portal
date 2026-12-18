@@ -27,8 +27,8 @@ async function loadClientCallReport(options = {}) {
         <label>To<input class="form-control" type="date" name="to" value="${escapeHtml(q.to)}"></label>
         <label>Client / lead ID<input class="form-control" name="search" maxlength="200" value="${escapeHtml(q.search)}" placeholder="Company or ID"></label>
         <label>Category<select class="form-control" name="category">${option('', 'All categories', q.category)}${data.categories.map(value => option(value, value, q.category)).join('')}${q.category && !data.categories.includes(q.category) ? option(q.category, q.category, q.category) : ''}</select></label>
-        <label>Current lead status<select class="form-control" name="status">${['', 'Open', 'Won', 'Lost', 'Disqualified'].map(value => option(value, value || 'All statuses', q.status)).join('')}</select></label>
-        <label>Records<select class="form-control" name="archive">${option('active', 'Active', q.archive)}${data.canArchive ? option('archived', 'Archived', q.archive) + option('all', 'Active and archived', q.archive) : ''}</select></label>
+        <label>Current lead status<select class="form-control" name="status">${['', 'Open', 'Won', 'Lost', 'Disqualified', 'Hold', 'Transferred'].map(value => option(value, value || 'All statuses', q.status)).join('')}</select></label>
+        <label>Records<select class="form-control" name="archive">${option('active', 'All non-archived', q.archive)}${data.canArchive ? option('archived', 'Archived', q.archive) + option('all', 'All records', q.archive) : ''}</select></label>
         <label>Completed by<select class="form-control" name="doneBy">${option('', 'All permitted users', q.doneBy)}${data.users.map(user => option(user.id, user.name + ' (' + user.id + ')', q.doneBy)).join('')}${q.doneBy && !data.users.some(user => user.id === q.doneBy) ? option(q.doneBy, q.doneBy, q.doneBy) : ''}</select></label>
         <button type="submit" class="btn btn-primary">Apply</button><button type="button" id="ccr-reset" class="btn btn-outlined">Reset</button>
       </form>

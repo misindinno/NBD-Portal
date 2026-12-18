@@ -270,7 +270,12 @@ function canonicalStageOutcome_(stage) {
   return 'Open';
 }
 
+function leadOnHold_(lead) {
+  return /^(hold|transferred)$/i.test(String(lead && lead['Lead Status'] || '').trim());
+}
+
 function leadLifecycleStatus_(lead, stage) {
+  if (leadOnHold_(lead)) return /^hold$/i.test(String(lead['Lead Status']).trim()) ? 'Hold' : 'Transferred';
   const derived = canonicalStageOutcome_(stage);
   if (derived !== 'Open') return derived;
   const raw = String(lead && lead['Lead Status'] || '').trim();

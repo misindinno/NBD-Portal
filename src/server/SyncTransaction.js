@@ -23,7 +23,7 @@ function syncTxHandles_(name) {
     SHEET_NAMES.FOLLOWUP_HISTORY, SHEET_NAMES.LEAD_ACTIVITY_LOGS,
     SHEET_NAMES.LEAD_FIELD_VALUES, SHEET_NAMES.FOLLOWUP_FIELD_VALUES,
     SHEET_NAMES.IDX_LEADS, SHEET_NAMES.IDX_FOLLOWUPS, SHEET_NAMES.BULK_AUDIT_LOG,
-    'FSR_SYNC_QUEUE', 'CALL_LOGS', 'ECS_QUERIES', 'ECS_ACTIVITIES', 'ECS_CLIENTS', SYNC_RECEIPTS_].includes(name);
+    '_LEAD_HOLDS', 'FSR_SYNC_QUEUE', 'CALL_LOGS', 'ECS_QUERIES', 'ECS_ACTIVITIES', 'ECS_CLIENTS', SYNC_RECEIPTS_].includes(name);
 }
 function syncTxTable_(name) {
   if (!syncTxHandles_(name)) throw new Error('Unsupported sync table.');
@@ -241,6 +241,9 @@ function syncAtomicWrite_(user, command, run) {
     syncTxInsert_(SYNC_RECEIPTS_, { 'Operation ID': command.id, 'User ID': user.id, 'Request Hash': hash,
       Result: JSON.stringify(result.data), 'Committed At': new Date().toISOString() });
     const requests = syncTxRequests_();
+    // A sender's cancellation and a recipient's decision must be mutually
+    // exclusive, including when a previous batch times out before confirmation.
+    if (SYNC_TX_.holdDecision) requests.push(SYNC_TX_.holdDecision);
     syncTxCheckReadSet_();
     // A caller-supplied namedRangeId must be unique (Sheets API contract). All
     // commands prepared against this receipt count compete for the same revision.

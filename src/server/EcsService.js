@@ -25,7 +25,7 @@ function ecsVisible_(row,user){
 function ecsQuery_(id,user){const r=ecsRows_('ECS_QUERIES').find(r=>String(r.id)===String(id));if(!r||!ecsVisible_(r,user))throw new Error('Permission denied. Query unavailable.');return r;}
 function ecsClientDirectory_(){
   const imported=ecsRows_('ECS_CLIENTS').filter(r=>r.isActive!==false&&String(r.isActive).toLowerCase()!=='false');
-  const local=getAllRows(SHEET_NAMES.LEADS).filter(r=>r['Lead ID']&&!_isArchivedLead_(r)).map(r=>({id:'lq:'+r['Lead ID'],sourceKey:'lq-portal',sourceName:'LQ Portal',sourceRecordId:r['Lead ID'],sourceClientId:r['Lead ID'],name:r['Company Name'],contact:r['Contact Person'],phone:r.Phone,address:r.Address,city:r.City,state:r.State,isActive:true,assignedId:r['Assigned To']}));
+  const local=getAllRows(SHEET_NAMES.LEADS).filter(r=>r['Lead ID']&&!leadOnHold_(r) && !_isArchivedLead_(r)).map(r=>({id:'lq:'+r['Lead ID'],sourceKey:'lq-portal',sourceName:'LQ Portal',sourceRecordId:r['Lead ID'],sourceClientId:r['Lead ID'],name:r['Company Name'],contact:r['Contact Person'],phone:r.Phone,address:r.Address,city:r.City,state:r.State,isActive:true,assignedId:r['Assigned To']}));
   // Keep imported IDs stable: existing queries reference these IDs, not the local alias.
   return [...imported.map(r=>({...r,assignedId:local.find(l=>l.sourceKey===r.sourceKey&&l.sourceRecordId===r.sourceRecordId)?.assignedId})),...local.filter(l=>!imported.some(r=>l.sourceKey===r.sourceKey&&l.sourceRecordId===r.sourceRecordId))];
 }

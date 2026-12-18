@@ -96,7 +96,7 @@ function _cfvCanEdit_(row, user, directory) {
 }
 function _cfvOptions_(user) {
   const mayReadLeads = user.role === 'ADMIN' || userHasModule(user, 'Leads');
-  const leads = mayReadLeads ? _scopeAssignedRows(getAllRows(SHEET_NAMES.LEADS), user).filter(row => !leadArchiveState_(row) && row['Company Name']) : [];
+  const leads = mayReadLeads ? _scopeAssignedRows(getAllRows(SHEET_NAMES.LEADS), user).filter(row => !leadOnHold_(row) && !leadArchiveState_(row) && row['Company Name']) : [];
   const seen = new Set(), duplicate = new Set();
   leads.forEach(row => { const id = String(row['Lead ID']); if (seen.has(id)) duplicate.add(id); seen.add(id); });
   return {

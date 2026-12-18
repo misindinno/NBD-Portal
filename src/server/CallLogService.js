@@ -78,7 +78,7 @@ function _resolveCallUser_(tags, users) {
 
 function _callPhoneIndex_(leads) {
   const index = new Map();
-  leads.filter(l => !safeBooleanValue_(l['Is Archived']) && String(l['Lead Status']).toLowerCase() !== 'archived').forEach(lead => {
+  leads.filter(l => !leadOnHold_(l) && !safeBooleanValue_(l['Is Archived']) && String(l['Lead Status']).toLowerCase() !== 'archived').forEach(lead => {
     new Set(leadPhoneNumbers_(lead).map(n => _callPhone_(n)).filter(Boolean)).forEach(phone => {
       if (!index.has(phone)) index.set(phone, []);
       index.get(phone).push(lead);
@@ -205,7 +205,7 @@ function _callMappingContext_(user, callId, query) {
   const call = _callTable_(CALL_LOG_SHEET_).rows.find(r => r.record['Call ID'] === callId)?.record;
   if (!call || call['Lead ID']) throw new Error('Unmatched call not found.');
   const search = String(query || '').toLowerCase().slice(0, 150);
-  const leads = _scopeAssignedRows(getAllRows(SHEET_NAMES.LEADS), user).filter(l => _canWriteLead(l, user) && !safeBooleanValue_(l['Is Archived']) && String(l['Lead Status']).toLowerCase() !== 'archived' && !_isLeadPushedToNbd_(l));
+  const leads = _scopeAssignedRows(getAllRows(SHEET_NAMES.LEADS), user).filter(l => _canWriteLead(l, user) && !leadOnHold_(l) && !safeBooleanValue_(l['Is Archived']) && String(l['Lead Status']).toLowerCase() !== 'archived' && !_isLeadPushedToNbd_(l));
   const matches = leads.filter(l => !search || [l['Company Name'], l['Contact Person'], l.Phone, l['Alternate No']].join(' ').toLowerCase().includes(search));
   return { call, clients: matches.slice(0, 30).map(l => ({ id: l['Lead ID'], name: l['Company Name'], contact: l['Contact Person'], phone: l.Phone || '', alternate: l['Alternate No'] || '' })), total: matches.length, related: _callTable_(CALL_LOG_SHEET_).rows.filter(r => !r.record['Lead ID'] && r.record['Customer Number'] === call['Customer Number']).length };
 }

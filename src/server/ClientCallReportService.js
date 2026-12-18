@@ -26,7 +26,7 @@ function _clientCallReportQuery_(input) {
   if (result.from && result.to && result.from > result.to) throw new Error('From date must be on or before To date.');
   result.archive = String(q.archive || 'active');
   result.status = String(q.status || '');
-  if (!['active', 'archived', 'all'].includes(result.archive) || !['', 'Open', 'Won', 'Lost', 'Disqualified'].includes(result.status)) throw new Error('Invalid report filter.');
+  if (!['active', 'archived', 'all'].includes(result.archive) || !['', 'Open', 'Won', 'Lost', 'Disqualified', 'Hold', 'Transferred'].includes(result.status)) throw new Error('Invalid report filter.');
   ['category', 'doneBy', 'search'].forEach(key => result[key] = String(q[key] || '').trim().slice(0, 200));
   result.page = Math.max(1, Math.floor(Number(q.page) || 1));
   if (!Number.isFinite(result.page)) result.page = 1;

@@ -6,6 +6,7 @@ function setup(){
   apiGuard_:(_,f)=>f(),respond:(data,error)=>({success:!error,data,error}),PropertiesService:{getScriptProperties:()=>({getProperty:k=>props[k],setProperty:(k,v)=>props[k]=v})},
   LockService:{getScriptLock:()=>({tryLock:()=>true,waitLock(){},releaseLock(){}})},CacheService:{getScriptCache:()=>({get:k=>cache[k],put:(k,v)=>cache[k]=v})},
   SpreadsheetApp:{flush(){}},generateUUID:()=> 'visit-'+rows.length,now:()=> '2026-10-16 12:00:00',ScriptApp:{getService:()=>({getUrl:()=> 'https://script.google.com/macros/s/test/exec'})},_requireModule(m){assert.equal(m,'VisitManagement');if(!allowed)throw Error('SESSION_EXPIRED');return {id:'u1'};}});
+ c.leadOnHold_=vm.runInNewContext(fs.readFileSync('src/server/ArchitectureCore.js','utf8')+'\nleadOnHold_');
  vm.runInContext(fs.readFileSync('src/server/PublicVisitService.js','utf8'),c);
  return {c,rows,props,cache,allow:()=>allowed=true};
 }

@@ -12,7 +12,7 @@ function pipelineDisqualifiedStage(stages) {
 function pipelineMergeCentralLeads(local, central, stage) {
   if (!stage) return local;
   const rows = (central || []).filter(r => r['Transfer State'] === 'Transferred' &&
-    ![true,'TRUE','true'].includes(r['Is Archived']) && r['Lead Status'] !== 'Archived');
+    ![true,'TRUE','true'].includes(r['Is Archived']) && !['Archived','Hold','Transferred'].includes(r['Lead Status']));
   const ids = new Set(rows.map(r => String(r['Lead ID'])));
   return local.filter(r => !ids.has(String(r['Lead ID']))).concat(rows.map(r => ({
     ...r, 'Stage ID': stage['Stage ID'], _centralDisqualified: true

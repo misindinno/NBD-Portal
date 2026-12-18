@@ -9,6 +9,7 @@ const fields = [
 ];
 const server = { SHEET_NAMES: { FIELD_CONFIG: 'fields' }, queryRows: (_sheet, predicate) => fields.filter(predicate), toProperCase_: value => value };
 vm.createContext(server);
+server.leadOnHold_ = vm.runInNewContext(fs.readFileSync(path.join(root,'src/server/ArchitectureCore.js'),'utf8') + '\nleadOnHold_');
 vm.runInContext(fs.readFileSync(path.join(root, 'src/server/PhoneNumbers.js'), 'utf8') + '\n' + fs.readFileSync(path.join(root, 'src/server/LeadService.js'), 'utf8'), server);
 assert.doesNotThrow(() => server._prepareLeadPayload({ code: 'A' }, 'initial', {}, false, { allowEmptyGlobalOnCreate: true }));
 assert.throws(() => server._prepareLeadPayload({ code: 'A' }, 'initial', {}, false), /All-stage note is required/);

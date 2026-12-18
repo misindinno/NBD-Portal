@@ -7,6 +7,26 @@ const {read, memoryStorage, browserFactory, serverFixture} = require('./helpers/
 const {moduleFixture, moduleClient} = require('./helpers/portal-cache-fixture');
 const source = read('src/PagePreview.html').replace(/^<script>\s*/,'').replace(/<\/script>\s*$/,'');
 const identity = {schema:1,portal:'portal',user:'user',scope:'a'.repeat(64)};
+test('hold list and history persist per user, portal and source, with targeted invalidation after assignment',async()=>{
+  const first=fixture(), a=[{source:'a',id:'1'}], b=[{source:'b',id:'1'}];
+  assert.equal(first.cache.handles('apiUpdateHoldLead'),false);
+  await first.cache.capture('apiGetHoldLeads',[],{rows:[{company:'Test'}]});
+  await first.cache.capture('apiGetHoldDetail',a,{history:['a']});
+  await first.cache.capture('apiGetHoldDetail',b,{history:['b']});
+  const next=fixture({storage:first.storage});
+  assert.equal((await next.cache.get('apiGetHoldLeads',[])).data.rows[0].company,'Test');
+  assert.equal((await next.cache.get('apiGetHoldDetail',a)).data.history[0],'a');
+  for(const change of [{portal:'different'},{user:'different'},{scope:'b'.repeat(64)}]){
+    next.cache.bind({...identity,...change});
+    assert.equal(await next.cache.get('apiGetHoldLeads',[]),null);
+    assert.equal(await next.cache.get('apiGetHoldDetail',a),null);
+  }
+  next.cache.bind(identity);
+  await next.cache.invalidate([['apiGetHoldLeads',[]],['apiGetHoldDetail',[{id:'1',source:'a'}]]]);
+  assert.equal(await next.cache.get('apiGetHoldLeads',[]),null);
+  assert.equal(await next.cache.get('apiGetHoldDetail',a),null);
+  assert.equal((await next.cache.get('apiGetHoldDetail',b)).data.history[0],'b');
+});
 test('archive refresh reads back committed mirror data instead of calling the detail/list sheet endpoints', async () => {
   const events=[];
   const c=vm.createContext({SheetMirror:{enabled:()=>true,syncArchive:async()=>events.push('sync'),
@@ -115,6 +135,22 @@ function runtime(options = {}) {
   vm.runInContext(source.slice(source.indexOf('let pagePreviewNavigation')),f.c);
   return {...f,elements,timers,requests,events};
 }
+test('Hold Leads renders saved rows before the network and refreshes without a second list call',async()=>{
+  const f=runtime(), painted=[];
+  const page={isConnected:true};
+  f.c.App.currentPage='holds';
+  f.c.el=()=>({querySelector:()=>page});
+  vm.runInContext(read('src/Hold.html').split('<script>')[1].split('</script>')[0],f.c);
+  f.c.renderHoldLeads=(_page,data)=>painted.push(data.rows[0]);
+  await f.cache.capture('apiGetHoldLeads',[],{rows:['cached']});
+  await f.c.loadHoldLeads();
+  assert.deepEqual(painted,['cached']);
+  f.requests[0].resolve({rows:['fresh']});
+  await new Promise(setImmediate);
+  f.timers.splice(0).forEach(fn=>fn());
+  assert.deepEqual(painted,['cached','fresh']);
+  assert.equal(f.requests.length,1);
+});
 test('warm page renders preview while RPC is pending, then applies a background DB update', async () => {
   const f=runtime();await f.cache.capture('apiGetTodayActivitySnapshot',[],{leads:['old']});let updated;
   const first=await f.c.pagePreviewRead('apiGetTodayActivitySnapshot',[],data=>updated=data);
@@ -232,7 +268,7 @@ test('automatic repaint restores worklist scroll and keeps dirty settings forms 
   assert.equal(painted,1);assert.equal(scroll.scrollTop,250);assert.equal(scroll.scrollLeft,40);
 });
 test('public page loaders use cached reads and runtime loading overlays are disabled', () => {
-  for(const file of ['Today','Leads','Followups','Calls','ClientCallReport','ClientFactoryVisits','VisitManagement','Archive','Pipeline','BulkView','Webhooks','ConfigStages','ConfigDropdowns','ConfigFields','ConfigUsers']) assert.match(read('src/'+file+'.html'),/pagePreviewRead/);
+  for(const file of ['Today','Leads','Followups','Calls','ClientCallReport','ClientFactoryVisits','VisitManagement','Archive','Hold','Pipeline','BulkView','Webhooks','ConfigStages','ConfigDropdowns','ConfigFields','ConfigUsers']) assert.match(read('src/'+file+'.html'),/pagePreviewRead/);
   assert.match(read('src/AppUtils.html'),/function beginTableLoading[^]*?if \(window\.__PAGE_PREVIEW_READY\) return \(\) => \{\}/);
   assert.match(read('src/AppAuth.html'),/await preparePagePreviews\(defaultPage\)/);
 });
@@ -246,4 +282,38 @@ test('only the current page blocks startup; remaining pages wait for the backgro
   f.c.startPagePreviewBackground();assert.equal(calls.length,1,'scheduling the worker must not block rendering');
   vm.runInContext('pagePreviewPending = 1',f.c);await f.timers.shift()();assert.equal(calls.length,1,'foreground loading has priority');
   vm.runInContext('pagePreviewPending = 0',f.c);await f.timers.shift()();assert.equal(calls[1],'apiGetLeads');
+});
+
+test('hold screens can display live data when browser storage is unavailable, with session checks',async()=>{
+  const {cache,storage}=fixture();
+  await cache.capture('apiGetHoldLeads',[],{rows:[{id:'old'}]});
+  storage.put=async()=>{throw Error('QuotaExceededError');};
+  for (const endpoint of ['apiGetHoldLeads','apiGetHoldDetail']) {
+    const data=await cache.capture(endpoint,[],{rows:[{id:'live'}]});
+    assert.equal(data.memoryOnly,true);
+    assert.equal((await cache.get(endpoint,[])).data.rows[0].id,'live');
+  }
+  const pending=cache.capture('apiGetHoldLeads',[],{rows:[]});
+  cache.reset();
+  await assert.rejects(pending);
+  assert.equal(await cache.get('apiGetHoldLeads',[]),null);
+});
+
+test('hold refresh removes absent revisions and invalidates related snapshots on save',async()=>{
+  const {c,cache}=fixture({fallback:async()=>({data:['stale'],verifiedAt:'2026-10-26T09:00:00Z'})});
+  const core=read('src/AppCore.html');
+  const method=core.slice(core.indexOf('  async _authedRead('),core.indexOf('  // ── Session auth'));
+  Object.assign(c,{AuthToken:{ensure:async()=>{},generation:0,renewedTokens:new Set()},PagePreview:cache,
+    response:{manifest:['c','a'],rows:[{revision:'c',id:'3'}]}});
+  vm.runInContext('var api = {_token:()=>"token",_read:async(fn,token,known)=>{globalThis.sent=known;return response;},'+method+'};',c);
+  await cache.capture('apiGetHoldLeads',[],{manifest:['a','b'],rows:[{revision:'a',id:'1'},{revision:'b',id:'2'}]});
+  const result=await c.api._authedRead('apiGetHoldLeads');
+  assert.equal(c.sent.join(','),'a,b');
+  assert.equal(result.rows.map(r=>r.id).join(','),'3,1');
+  await cache.capture('apiGetFollowupPageSnapshot',[],{followups:[{id:'old'}]});
+  c.response={leadId:'3'};
+  await c.api._authedRead('apiUpdateHoldLead',{id:'3',source:'a'});
+  for (const endpoint of ['apiGetHoldLeads','apiGetFollowupPageSnapshot','apiGetLeads']) {
+    assert.equal(await cache.get(endpoint,[]),null);
+  }
 });
