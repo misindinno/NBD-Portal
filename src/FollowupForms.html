@@ -225,8 +225,6 @@ async function openMarkFollowupDoneForm(followupId) {
     .map(c => '<option>' + escapeHtml(c['Value']) + '</option>').join('');
   const stageOptionsHTML = lead ? _fuNextStageOptionsHTML(lead['Lead ID'], snapshot.leads || []) : '<option value="">No Change</option>';
   const todayStr = localDateInputValue();
-  const _maxD = new Date(); _maxD.setDate(_maxD.getDate() + 15);
-  const maxNextDate = _maxD.toISOString().split('T')[0];
   const stageMap = (App.config.allStages || App.config.stages || []).reduce(function(m,s){m[s['Stage ID']]=s;return m;},{});
   const leadIsFinalStage = !!(lead && _fuIsFinalStage(stageMap[lead['Stage ID']]));
   const leadStageName = lead && stageMap[lead['Stage ID']] ? stageMap[lead['Stage ID']]['Stage Name'] : '—';
@@ -259,20 +257,20 @@ async function openMarkFollowupDoneForm(followupId) {
         <div style="font-size:13px;color:#374151;font-weight:500">${remarkHtml(row['Discussion'])}</div>
       </div>
     </div>
-    <form id="fu-done-form" data-current-final-stage="${leadIsFinalStage ? 'true' : 'false'}">
+    <form id="fu-done-form" novalidate data-current-final-stage="${leadIsFinalStage ? 'true' : 'false'}">
       <div class="form-row">
         <div class="form-group">
-          <label>Done Date *</label>
-          <input class="form-control" name="Done Date" type="date" value="${todayStr}" disabled max="${todayStr}" required>
+          <label>Done Date</label>
+          <input class="form-control" name="Done Date" type="date" value="${todayStr}" disabled>
         </div>
         <div class="form-group">
-          <label>Next Planned Date <span id="fu-next-date-required" style="font-size:10px;color:#ef4444;font-weight:700">*</span></label>
-          <input class="form-control" name="Next Follow-up Date" type="date" min="${todayStr}" max="${maxNextDate}" onchange="_updateDoneNextDateRequirement(this.form)" oninput="_updateDoneNextDateRequirement(this.form)">
-          <div id="fu-next-date-help" style="font-size:11px;color:#6b7280;margin-top:4px">Next planned date is required until the lead reaches a final stage. Choose a date within 15 days.</div>
+          <label>Next Planned Date</label>
+          <input class="form-control" name="Next Follow-up Date" type="date">
+          <div id="fu-next-date-help" style="font-size:11px;color:#6b7280;margin-top:4px">Leave blank to keep the current schedule.</div>
         </div>
       </div>
       <div class="form-group">
-        <label style="font-size:12.5px;font-weight:600;color:#1f2937;display:block;margin-bottom:8px">Contact Mode <span style="color:#ef4444">*</span></label>
+        <label style="font-size:12.5px;font-weight:600;color:#1f2937;display:block;margin-bottom:8px">Contact Mode</label>
         <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:10px">
           ${[
             { val:'Call Connected', ic:'phone-call',    col:'#16a34a', abg:'#f0fdf4', ab:'#22c55e', ibg:'#dcfce7' },
@@ -287,14 +285,13 @@ async function openMarkFollowupDoneForm(followupId) {
             <span style="font-size:12.5px;font-weight:500;color:#374151;white-space:nowrap;line-height:1">${o.val}</span>
           </label>`).join('')}
         </div>
-        <span class="form-error-msg" id="fu-contact-mode-err" style="display:none">Please select a contact mode.</span>
       </div>
       <div class="form-group">
-        <label>Done Remark *</label>
-        <textarea class="form-control" name="Remark" rows="3" required placeholder="What happened in this follow-up?"></textarea>
+        <label>Remark</label>
+        <textarea class="form-control" name="Remark" rows="3" placeholder="What happened in this follow-up?"></textarea>
       </div>
       <div class="form-group">
-        <label style="font-size:12.5px;font-weight:600;color:#1f2937;display:block;margin-bottom:8px">Was the call Productive <span style="color:#ef4444">*</span></label>
+        <label style="font-size:12.5px;font-weight:600;color:#1f2937;display:block;margin-bottom:8px">Was the call productive?</label>
         <div style="display:grid;grid-template-columns:repeat(2,minmax(120px,1fr));gap:10px">
           ${[
             { val:'Yes', ic:'check-circle', col:'#16a34a', abg:'#f0fdf4', ab:'#22c55e', ibg:'#dcfce7' },
@@ -309,14 +306,13 @@ async function openMarkFollowupDoneForm(followupId) {
             </label>
           `).join('')}
         </div>
-        <span class="form-error-msg" id="fu-productive-err" style="display:none">Please choose Yes or No.</span>
       </div>
       ${issueFieldHTML}
       ${stageFieldHTML}
       <div class="modal-footer">
         <button type="button" class="btn btn-outlined" onclick="this.closest('.modal-overlay').remove()">Cancel</button>
         ${typeof holdButton === 'function' && !leadIsFinalStage ? holdButton(lead) : ''}
-        <button type="submit" class="btn btn-primary">${icon('check-circle', 16)} Save Done</button>
+        <button type="submit" class="btn btn-primary">${icon('check-circle', 16)} Save Remark</button>
       </div>
     </form>`);
 
@@ -352,8 +348,6 @@ async function openMarkFollowupDoneForm(followupId) {
       lbl.style.boxShadow = `0 0 0 3px ${ab}33`;
       const ic = lbl.querySelector('.fcm-icon');
       if (ic) ic.style.background = ibg;
-      const errEl = document.getElementById('fu-contact-mode-err');
-      if (errEl) errEl.style.display = 'none';
     });
   });
 
@@ -384,57 +378,36 @@ async function openMarkFollowupDoneForm(followupId) {
       lbl.style.boxShadow = `0 0 0 3px ${ab}33`;
       const ic = lbl.querySelector('.fp-icon');
       if (ic) ic.style.background = ibg;
-      const errEl = document.getElementById('fu-productive-err');
-      if (errEl) errEl.style.display = 'none';
     });
   });
 
-  const validator = _makeValidator(form);
-  validator.addField(form.querySelector('[name="Done Date"]'),          [{ rule: 'required', errorMessage: 'Done date is required.' }]);
-  validator.addField(form.querySelector('[name="Remark"]'),             [{ rule: 'required', errorMessage: 'Done remark is required.' }]);
-  validator.addField(form.querySelector('[name="Next Follow-up Date"]'),[
-    { rule: 'function', validator: function(val) {
-        const closesFollowup = _markDoneClosesFollowup(form);
-        if (!val) return closesFollowup;
-        const d = new Date(val); const t = new Date(); t.setHours(0,0,0,0);
-        const mx = new Date(t); mx.setDate(mx.getDate() + 15);
-        return d >= t && d <= mx;
-      }, errorMessage: 'Next planned date is required unless the lead is on a final stage, and must be within the next 15 days.' }
-  ]);
   _updateDoneNextDateRequirement(form);
-  validator.onSuccess(async () => {
+  _bindFollowupRemarkSubmit(overlay, form, followupId);
+  renderIcons(overlay);
+}
+
+function _bindFollowupRemarkSubmit(overlay, form, followupId) {
+  let previous;
+  form.addEventListener('submit', async event => {
+    event.preventDefault();
     if (form.dataset.submitting === '1' || overlay.dataset.followupTab !== 'remark') return;
-    if (!form.querySelector('[name="Contact Mode"]:checked')) {
-      const errEl = document.getElementById('fu-contact-mode-err');
-      if (errEl) errEl.style.display = '';
-      return;
-    }
-    if (!form.querySelector('[name="Was Productive"]:checked')) {
-      const errEl = document.getElementById('fu-productive-err');
-      if (errEl) errEl.style.display = '';
-      return;
-    }
-    if (!validateCfMultiselects(form)) return;
-    const stageFieldsCont = document.getElementById('fu-done-stage-fields');
-    if (stageFieldsCont) {
-      const firstInvalid = stageFieldsCont.querySelector('[required]:invalid');
-      if (firstInvalid) { firstInvalid.reportValidity(); return; }
-    }
+    const startedAt = Date.now();
     form.dataset.submitting = '1';
     const btn = form.querySelector('[type=submit]');
-    setButtonLoading(btn, 'Saving...');
+    setButtonLoading(btn, 'Saving…');
     try {
       const payload = await collectLeadFormPayload(form);
-      if (!payload['Updated Stage ID']) delete payload['Updated Stage ID'];
-      if (!payload['Issues'])           delete payload['Issues'];
-      const closesFollowup = _markDoneClosesFollowup(form);
-      if (closesFollowup) delete payload['Next Follow-up Date'];
-      const result = await api.markFollowupDoneDirect(followupId, payload);
+      if (_markDoneClosesFollowup(form)) delete payload['Next Follow-up Date'];
+      // An uncertain direct response can be retried from this same form.
+      // Every new dialog has its own ID, even for identical entries.
+      const content = JSON.stringify(payload);
+      if (previous?.content !== content) previous = {content, id: crypto.randomUUID()};
+      const result = await api.saveFollowupRemark(followupId, payload, previous.id);
       overlay.remove();
-      _finishFollowupDoneSave(result);
+      _finishFollowupDoneSave(result, startedAt);
     } catch (err) {
       if (err.code === 'SYNC_PENDING' && err.operationId) {
-        _watchPendingFollowupSave(overlay, form, btn, err);
+        _watchPendingFollowupSave(overlay, form, btn, err, startedAt);
         return;
       }
       const step = err.details && err.details.step;
@@ -447,13 +420,13 @@ async function openMarkFollowupDoneForm(followupId) {
       form.dataset.submitting = '';
     }
   });
-  renderIcons(overlay);
 }
 
-function _finishFollowupDoneSave(result) {
+function _finishFollowupDoneSave(result, startedAt) {
   // Rendering is separate from the confirmed write. A display error must not
   // ask the user to submit the same remark again.
-  toast('Follow-up saved in Google Sheets.', 'success');
+  const elapsed = _followupSaveTime(startedAt, result?.confirmedAtMs);
+  toast('Follow-up saved in Google Sheets' + elapsed + '.', 'success');
   try {
     _applyFollowupDoneResult(result);
     if (App.currentPage.startsWith('followups')) {
@@ -463,15 +436,21 @@ function _finishFollowupDoneSave(result) {
   } catch (_) { toast('Remark saved. Refresh the view to see the latest history.', 'info'); }
 }
 
-function _watchPendingFollowupSave(overlay, form, button, error) {
+function _followupSaveTime(startedAt, end = Date.now()) {
+  if (!startedAt) return '';
+  const ms = Math.max(0, end - startedAt);
+  return ' in ' + (ms < 1000 ? ms + ' ms' : (ms / 1000).toFixed(2) + ' s');
+}
+
+function _watchPendingFollowupSave(overlay, form, button, error, startedAt) {
   if (error.background) {
     const token = AuthToken.get();
     overlay.remove();
-    toast('Remark saved on this device. Syncing in background.', 'info');
+    toast('Follow-up saved on this device' + _followupSaveTime(startedAt) + '. Syncing in background.', 'info');
     let finished = false;
     PortalSync.watch(error.operationId, row => {
       if (finished || AuthToken.get() !== token) return;
-      if (row.state === 'committed') { finished = true; _finishFollowupDoneSave(row.result); }
+      if (row.state === 'committed') { finished = true; _finishFollowupDoneSave(row.result, startedAt); }
       else if (['conflict','rejected','invalid','blocked','paused'].includes(row.state)) {
         toast('Remark needs review in Pending changes: ' + (row.message || row.state), 'error');
       } else if (row.state === 'dismissed') finished = true;
@@ -503,7 +482,7 @@ function _watchPendingFollowupSave(overlay, form, button, error) {
     if (!overlay.isConnected) { stop(); observer.disconnect(); return; }
     if (row.state === 'committed') {
       stop(); observer.disconnect(); overlay.remove();
-      _finishFollowupDoneSave(row.result);
+      _finishFollowupDoneSave(row.result, startedAt);
     } else if (row.state === 'dismissed') {
       stop(); observer.disconnect(); overlay.remove();
     } else {
@@ -737,20 +716,14 @@ function _updateDoneNextDateRequirement(form) {
   if (!form) return;
   const finalStageCloses = form?.dataset?.currentFinalStage === 'true' || _selectedMarkDoneStageIsFinal(form);
   const input = form.querySelector('[name="Next Follow-up Date"]');
-  const marker = form.querySelector('#fu-next-date-required');
   const help = form.querySelector('#fu-next-date-help');
   if (input) {
-    input.required = !finalStageCloses;
+    input.disabled = finalStageCloses;
     if (finalStageCloses) input.value = '';
   }
-  if (marker) {
-    marker.textContent = finalStageCloses ? '(will close)' : '*';
-    marker.style.color = finalStageCloses ? '#9ca3af' : '#ef4444';
-    marker.style.fontWeight = finalStageCloses ? '400' : '700';
-  }
   if (help) help.textContent = finalStageCloses
-    ? 'This follow-up will close because the lead is on a final stage.'
-    : 'Next planned date is required until the lead reaches a final stage. Choose a date within 15 days.';
+    ? 'The final stage closes this follow-up.'
+    : 'Leave blank to keep the current schedule.';
 }
 
 function _onMarkDoneStageChange(select) {
@@ -786,7 +759,7 @@ function _onMarkDoneStageChange(select) {
   container.innerHTML = `<div class="custom-field-section" data-skippable="${isSkippable ? 'true' : 'false'}">
     <h3 style="font-size:14px;font-weight:600;margin:8px 0 12px;color:var(--md-primary)">Stage Fields</h3>
     ${skipToggle}
-    ${fields.map(f => _customFieldControlHTML(f, { 'Stage ID': stageId }, configOptions)).join('')}
+    ${fields.map(f => _customFieldControlHTML({...f, 'Is Required': false}, { 'Stage ID': stageId }, configOptions)).join('')}
   </div>`;
   _initCfMultiselects(container);
   renderIcons(container);

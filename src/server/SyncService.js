@@ -1,6 +1,7 @@
 // Durable browser commands; Sheets is the only shared database.
 const SYNC_ACTIONS_ = {
   apiSaveLead: ['leads','saveLead'], apiSaveFollowupDirect: ['followups','saveFollowup'],
+  apiSaveFollowupRemark: ['followups','markFollowupDone'],
   apiMarkFollowupDoneDirect: ['followups','markFollowupDone'],
   apiUpdateLeadStage: ['leads','updateLeadStage'], apiMoveLeadStageWithFields: ['leads','moveLeadStageWithFields'],
   apiArchiveLead: ['archive','archiveLead'], apiArchiveLeads: ['archive','archiveLead'], apiRestoreArchivedLead: ['archive','restoreArchivedLead'],
@@ -107,12 +108,16 @@ function syncRunCommand_(user, command) {
 function apiSyncPush(token, command) {
   _currentApiToken_ = token || '';
   return apiGuard_('apiSyncPush', () => {
-    const user = _apiUser();
+    const user = _apiUser(command?.action === 'apiSaveFollowupRemark');
     if (!syncEnabled_()) return respond({ state: 'paused', message: 'Two-way sync is disabled. Your pending change has been retained.' });
     syncValidateCommand_(command);
     const identity = leadCacheIdentity_(user);
     if (command.portal !== identity.portal || command.user !== user.id || command.scope !== identity.scope) return respond({ state: 'blocked', message: 'Account or permissions changed. Sign in and review this change.' });
     _assertCanMutate_(user, ...SYNC_ACTIONS_[command.action]);
+    if (command.action === 'apiSaveFollowupRemark') {
+      const result = appendFollowupRemark_(user, command.id, command.args[0], command.args[1] || {});
+      return respond({state: 'committed', result});
+    }
     try { return respond(syncAtomicWrite_(user, command, () => syncRunCommand_(user, command))); }
     catch (error) {
       if (/SYNC_CONFLICT/.test(error.message)) return respond({ state: 'conflict', message: error.message });

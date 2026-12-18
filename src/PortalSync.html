@@ -46,7 +46,18 @@ function createPortalOutbox(indexedDB) {
     async list(identity) {
       return transaction('readonly', (store, done) => { store.getAll().onsuccess = event => done(event.target.result.filter(item => belongs(item, identity))); });
     },
+    async get(key) {
+      return transaction('readonly',(store,done)=>{ store.get(key).onsuccess = event => done(event.target.result); });
+    },
     async enqueue(item) {
+      if (item.action === 'apiSaveFollowupRemark') {
+        // An intentional second note can have identical content. Only the same
+        // click (e.g. a retry after a lost response) shares its operation ID.
+        return transaction('readwrite', (store, done) => { store.get(item.key).onsuccess = event => {
+          if (event.target.result) return done(event.target.result);
+          store.add(item); done(item);
+        }; });
+      }
       return transaction('readwrite', (store, done) => { store.getAll().onsuccess = event => {
         const old = event.target.result.find(row => belongs(row, item) && row.fingerprint === item.fingerprint && row.state !== 'dismissed');
         if (old) return done(old);
@@ -71,10 +82,11 @@ function createPortalOutbox(indexedDB) {
   };
 }
 function createPortalSync({ storage, send, online = () => navigator.onLine, now = () => Date.now(), changed = () => {}, committed = async () => {}, confirmationWaitMs = 120000 }) {
-  const actions = new Set(['apiSaveLead','apiSaveFollowupDirect','apiMarkFollowupDoneDirect','apiUpdateLeadStage',
+  const actions = new Set(['apiSaveLead','apiSaveFollowupDirect','apiSaveFollowupRemark','apiMarkFollowupDoneDirect','apiUpdateLeadStage',
     'apiMoveLeadStageWithFields','apiArchiveLead','apiArchiveLeads','apiRestoreArchivedLead','apiSaveBulkRows','apiClientFactoryVisitSave','apiMapCallToClient','apiEcsSave','apiEcsPush']);
   let identity = null, epoch = 0, running = null, scheduleQueued = null;
   const records = new Map();
+  const watchers = new Map();
   function bind(value) { epoch++; running = null; scheduleQueued = null; identity = value && value.syncEnabled ? { ...value } : null; records.clear(); }
   function observe(value, replace = false) {
     if (!identity || !value) return;
@@ -94,7 +106,7 @@ function createPortalSync({ storage, send, online = () => navigator.onLine, now 
     ['lead','leads','followup','followups','archived'].forEach(key => { if (value[key]) observe(value[key], replace); });
   }
   function basesFor(action, args) {
-    if (action==='apiEcsSave'||action==='apiEcsPush') return [];
+    if (action==='apiEcsSave'||action==='apiEcsPush'||action==='apiSaveFollowupRemark') return [];
     const p = args[0] || {}, targets = [];
     const lead = id => { if (id) targets.push('lead:' + String(id)); };
     if (action === 'apiClientFactoryVisitSave') return []; // native requestId/version contract
@@ -113,18 +125,18 @@ function createPortalSync({ storage, send, online = () => navigator.onLine, now 
     });
   }
   async function list() { return identity ? storage.list(identity) : []; }
-  async function drain() {
+  async function drain(fresh) {
+    const remark = fresh?.action === 'apiSaveFollowupRemark' ? fresh : null;
     if (!identity || !online()) return;
-    if (running) { if (scheduleQueued) await scheduleQueued(); return running; }
+    if (running) { if (scheduleQueued) await scheduleQueued(remark); return running; }
     const generation = epoch, context = { ...identity };
     const valid = () => generation === epoch && identity && online();
     const task = (async () => {
-      const items = (await storage.list(context)).sort((a,b) => a.createdAt - b.createdAt);
       const blockedTargets = new Set();
-      const targets = row => (row.bases || []).map(base => base.type + ':' + base.id);
+      const targets = row => row.action === 'apiSaveFollowupRemark' ? ['remark:' + row.id] : (row.bases || []).map(base => base.type + ':' + base.id);
       const hold = row => { const keys = targets(row); keys.forEach(key => blockedTargets.add(key)); return keys.length > 0; };
       async function process(row) {
-        if (!valid() || stopped) return;
+        if (!valid() || (stopped && row.action !== 'apiSaveFollowupRemark')) return;
         if (['committed','dismissed','rejected'].includes(row.state)) return;
         if (row.state === 'conflict') { await storage.patch(row.key, {state:'rejected', rejectedAt:now(), rejectionReason:'conflict', leaseUntil:0}); changed(); return; }
         // Older clients marked a repairable workbook problem as invalid input.
@@ -153,12 +165,16 @@ function createPortalSync({ storage, send, online = () => navigator.onLine, now 
             new Promise((_, reject) => { confirmationTimer = setTimeout(() => reject(new Error('Save confirmation is pending. The same reference will be retried.')), confirmationWaitMs); })
           ]).finally(() => clearTimeout(confirmationTimer));
           if (!response || !['committed','retry','conflict','invalid','blocked','paused'].includes(response.state)) throw new Error('Unconfirmed sync response');
+          if (item.action === 'apiSaveFollowupRemark' && response.state === 'committed' && response.result) {
+            response.result.confirmedAtMs = now();
+          }
           // A response for the previous login cannot update this login's UI/cache.
           await storage.patch(item.key, { state: response.state === 'conflict' ? 'rejected' : response.state, rejectionReason: response.state === 'conflict' ? 'conflict' : '', rejectedAt: response.state === 'conflict' ? now() : 0, result: response.result, message: response.message || '', errorCode: '',
             leaseUntil: 0, nextAttempt: response.state === 'retry' ? now() + 5000 : 0 }, item.attempts);
           // The receipt is authoritative. A cache/UI refresh failure must never
           // turn an already committed business write back into a retry.
           if (valid() && response.state === 'committed') {
+            if (item.action === 'apiSaveFollowupRemark') watchers.get(item.id)?.forEach(check => void check());
             try { await committed(item, response.result); } catch (_) {}
           }
           if (response.state !== 'committed') {
@@ -191,6 +207,12 @@ function createPortalSync({ storage, send, online = () => navigator.onLine, now 
       function schedule(items) { for (const row of items) {
         if (scheduled.has(row.key)) continue;
         scheduled.add(row.key);
+        if (row.action === 'apiSaveFollowupRemark') {
+          // No record dependency or shared save slot. IndexedDB claim still
+          // keeps another tab from dispatching this same click twice.
+          jobs.push(process(row));
+          continue;
+        }
         // Unknown dependencies remain a barrier. New leads have their own operation
         // identity; existing records are serialized by every touched record key.
         const keys = targets(row);
@@ -205,8 +227,12 @@ function createPortalSync({ storage, send, online = () => navigator.onLine, now 
         if (!terminal) { if (!keys.length) barrier = job; else keys.forEach(k => chains.set(k, job)); }
       }
       }
-      scheduleQueued = async () => { if (valid()) schedule((await storage.list(context)).sort((a,b) => a.createdAt - b.createdAt)); };
-      schedule(items);
+      // A new remark already has its durable row. Dispatch it without
+      // reading the entire command history or joining a record dependency.
+      scheduleQueued = async item => {
+        if (valid()) schedule(item ? [item] : (await storage.list(context)).sort((a,b) => a.createdAt - b.createdAt));
+      };
+      await scheduleQueued(remark);
       let count;
       do { count = jobs.length; await Promise.all(jobs.slice()); } while (count !== jobs.length);
 
@@ -216,12 +242,13 @@ function createPortalSync({ storage, send, online = () => navigator.onLine, now 
   async function submit(action, args, options = {}) {
     if (!identity || !actions.has(action)) throw new Error('Sync unavailable.');
     const context = { ...identity }, generation = epoch;
-    const id = crypto.randomUUID(), bases = basesFor(action, args);
+    const remark = action === 'apiSaveFollowupRemark';
+    const id = (remark && args[2]) || crypto.randomUUID(), bases = basesFor(action, args);
     const cleanArgs = structuredClone(args);
     if (action === 'apiClientFactoryVisitSave' && !cleanArgs[0].requestId) cleanArgs[0].requestId = id.replace(/-/g, '');
     const canonical = value => Array.isArray(value) ? value.map(canonical) : value && typeof value === 'object'
       ? Object.fromEntries(Object.keys(value).sort().map(key => [key, canonical(value[key])])) : value;
-    const text = JSON.stringify(canonical([action, cleanArgs, bases]));
+    const text = JSON.stringify(canonical([action, cleanArgs, bases, ...(remark ? [id] : [])]));
     function unsafe(value) {
       if (value && typeof value === 'object' && typeof value.data === 'string' && ('mimeType' in value || 'name' in value)) return true;
       return value && typeof value === 'object' && Object.keys(value).some(key =>
@@ -237,7 +264,8 @@ function createPortalSync({ storage, send, online = () => navigator.onLine, now 
     changed();
     if (options.background) {
       if (item.state === 'committed') return item.result;
-      void drain().then(() => { if (epoch === generation) return drain(); }).catch(() => {});
+      if (remark) void drain(item).catch(() => {});
+      else void drain().then(() => { if (epoch === generation) return drain(); }).catch(() => {});
       const error = new Error('Remark saved on this device. Syncing in background; check Pending changes for confirmation.');
       error.code = 'SYNC_PENDING'; error.operationId = item.id; error.syncState = item.state; error.background = true;
       throw error;
@@ -256,13 +284,18 @@ function createPortalSync({ storage, send, online = () => navigator.onLine, now 
   function watch(id, receive) {
     const generation = epoch;
     let stopped = false, reading = false, last = '';
-    const stop = () => { stopped = true; clearInterval(timer); };
+    const key = JSON.stringify([identity?.portal, identity?.user, id]);
+    const stop = () => {
+      stopped = true; clearInterval(timer);
+      const group = watchers.get(id);
+      if (group) { group.delete(check); if (!group.size) watchers.delete(id); }
+    };
     async function check() {
       if (stopped || reading) return;
       if (generation !== epoch) { stop(); return; }
       reading = true;
       try {
-        const row = (await list()).find(row => row.id === id);
+        const row = storage.get ? await storage.get(key) : (await list()).find(row => row.id === id);
         if (stopped || generation !== epoch) { stop(); return; }
         if (row) {
           const signature = JSON.stringify([row.state, row.message, row.attempts]);
@@ -274,6 +307,8 @@ function createPortalSync({ storage, send, online = () => navigator.onLine, now 
     }
     // Read immediately as completion can race with the pending UI mounting.
     // Polling also observes another tab committing this browser's shared queue.
+    if (!watchers.has(id)) watchers.set(id,new Set());
+    watchers.get(id).add(check);
     const timer = setInterval(check, 1000);
     void check();
     return stop;
@@ -372,6 +407,9 @@ async function showPortalSyncQueue(selectedTab = 'pending') {
   visibleRows.forEach(row => {
     const card = document.createElement('div'); card.style.cssText = 'text-align:left;padding:12px;border-bottom:1px solid #ddd';
     const title = document.createElement('strong'); title.textContent = row.action.replace(/^api/,'') + ' — ' + (row.state === 'committed' ? 'Synced' : row.state); card.appendChild(title);
+    if (row.action === 'apiSaveFollowupRemark' && row.result?.confirmedAtMs) {
+      title.textContent = 'Follow-up synced' + _followupSaveTime(row.createdAt, row.result.confirmedAtMs);
+    }
     const detail = document.createElement('p'); detail.textContent = (row.message || '') + ' Reference: ' + row.id; card.appendChild(detail);
     if (row.action === 'apiSaveBulkRows' && row.state === 'committed' && Array.isArray(row.result?.rowResults)) {
       const results = row.result.rowResults;

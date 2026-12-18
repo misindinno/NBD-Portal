@@ -788,6 +788,15 @@ function apiSaveFollowupDirect(token, payload) {
   });
 }
 
+function apiSaveFollowupRemark(token, followupId, data, operation) {
+  _currentApiToken_ = token || '';
+  return apiGuard_('apiSaveFollowupRemark', () => {
+    const user = _apiUser(true);
+    _assertCanMutate_(user, 'followups', 'markFollowupDone');
+    return respond(appendFollowupRemark_(user, operation, followupId, data || {}));
+  });
+}
+
 function apiMarkFollowupDoneDirect(token, followupId, payload) {
   _currentApiToken_ = token || '';
   return apiGuard_('apiMarkFollowupDoneDirect', () => {
@@ -933,12 +942,13 @@ function apiCreateErrorCsv(token, errorRows) {
 
 // ── Internal helpers ──────────────────────────────────────────────────────────
 
-function _apiUser() {
+function _apiUser(remark = false) {
   if (_currentApiToken_) {
     const session = readAuthSession_(_currentApiToken_);
     // Token present but not in cache = session expired; tell the client to re-login.
     if (!session) throw new Error('SESSION_EXPIRED');
-    const result = getCurrentUserByEmail_(session.email);
+    const primed = remark === true && primeRemarkAccess_();
+    const result = getCurrentUserByEmail_(session.email, undefined, primed);
     if (!result.success) throw new Error(result.error || 'ACCESS_DENIED');
     refreshAuthSession_(_currentApiToken_);
     return result.data;

@@ -200,3 +200,23 @@ test('conflict keeps its payload in rejected without stopping the next same-reco
  await c.drain();assert.deepEqual(sent,['a','b']);assert.equal(store.data.get('a').state,'rejected');assert.equal(store.data.get('a').args[0].Remark,'Preserve a');assert.equal(store.data.get('a').message,'Stage changed');assert.equal(store.data.get('b').state,'committed');
  await c.drain();assert.equal(sent.length,2,'rejected commands must not auto-retry');
 });
+
+test('independent follow-up saves bypass an earlier pending write and same-lead work, with per-entry timestamps',async()=>{
+  const store=storage(), started=[], releases=[],clock={time:100};
+  const c=client(store,async item=>{
+    started.push(item.id);
+    await new Promise(resolve=>releases.push(resolve));
+    return {state:'committed',result:{history:{Remark:'repeat'}}};
+  },{online:()=>true, now:()=>clock.time,confirmationWaitMs:2000});
+  const background=async(action,args)=>assert.rejects(c.submit(action,args,{background:true}),e=>e.background);
+  await background('apiClientFactoryVisitSave',[{}]);
+  for(let i=0;i<5;i++) await background('apiSaveFollowupRemark',['F1',{Remark:'repeat'}]);
+  for(let i=0;started.length<6 && i<100;i++)await new Promise(r=>setTimeout(r,1));
+  clock.time=178;
+  releases.reverse().forEach(fn=>fn());
+  assert.equal(new Set(started).size,6);
+  await c.drain();
+  const saved=(await c.list()).filter(item=>item.action==='apiSaveFollowupRemark');
+  assert.equal(saved.length,5);
+  assert.ok(saved.every(item=>item.result.confirmedAtMs===178&&item.bases.length===0));
+});

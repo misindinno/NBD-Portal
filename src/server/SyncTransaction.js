@@ -25,12 +25,37 @@ function syncTxHandles_(name) {
     SHEET_NAMES.IDX_LEADS, SHEET_NAMES.IDX_FOLLOWUPS, SHEET_NAMES.BULK_AUDIT_LOG,
     '_LEAD_HOLDS', 'FSR_SYNC_QUEUE', 'CALL_LOGS', 'ECS_QUERIES', 'ECS_ACTIVITIES', 'ECS_CLIENTS', SYNC_RECEIPTS_].includes(name);
 }
+function getHeadersForRemark_(sheet) {
+  const width = sheet.getLastColumn();
+  return width ? sheet.getRange(1, 1, 1, width).getValues()[0] : [];
+}
 function syncTxTable_(name) {
   if (!syncTxHandles_(name)) throw new Error('Unsupported sync table.');
   if (SYNC_TX_.tables[name]) return SYNC_TX_.tables[name];
-  const sheet = getSpreadsheet(name).getSheetByName(name);
-  let values=[];
-  if(sheet && SYNC_TX_.apiRead) {
+  const prefetched = SYNC_TX_.remark?.tables?.[name];
+  const sheet = prefetched ? prefetched.sheet : getSpreadsheet(name).getSheetByName(name);
+  let values=[], rowOffset=0;
+  // Remarks update one follow-up, its lead and their lookup rows. Read
+  // only those records and the headers of append-only sheets.
+  const remark = SYNC_TX_.remark;
+  const target = remark && _indexDefinitions_().find(d => d.sourceSheet === name || d.indexSheet === name);
+  if (prefetched) {
+    values = prefetched.values;
+    rowOffset = prefetched.rowOffset;
+  } else if (sheet && remark && target) {
+    const id = target.sourceSheet === SHEET_NAMES.FOLLOWUPS ? remark.followupId : remark.leadId;
+    const headers = getHeadersForRemark_(sheet);
+    values = [headers];
+    const n = id && findRowIndexWithoutIndex_(name, target.idColumn, id, headers);
+    if (n > 1) {
+      const record = sheet.getRange(n, 1, 1, headers.length).getValues()[0];
+      if (String(record[headers.indexOf(target.idColumn)]) !== String(id)) throw new Error('Record moved. Retry this save.');
+      rowOffset = n - 2;
+      values.push(record);
+    }
+  } else if (sheet && remark && [SHEET_NAMES.FOLLOWUP_HISTORY, SHEET_NAMES.LEAD_ACTIVITY_LOGS, 'FSR_SYNC_QUEUE'].includes(name)) {
+    values = [getHeadersForRemark_(sheet)];
+  } else if(sheet && SYNC_TX_.apiRead) {
     if(!SYNC_TX_.apiValues) {
       const existing=new Set(getSpreadsheet(SYNC_RECEIPTS_).getSheets().map(s=>s.getName()));
       const names=[SHEET_NAMES.LEADS,SHEET_NAMES.FOLLOWUPS,SHEET_NAMES.FOLLOWUP_HISTORY,SHEET_NAMES.LEAD_FIELD_VALUES,SHEET_NAMES.FOLLOWUP_FIELD_VALUES,SHEET_NAMES.IDX_LEADS,SHEET_NAMES.IDX_FOLLOWUPS,SYNC_RECEIPTS_,...(SYNC_TX_.archiveWrite?[SHEET_NAMES.LEAD_ACTIVITY_LOGS]:[])].filter(n=>existing.has(n));
@@ -44,7 +69,7 @@ function syncTxTable_(name) {
     ? validateSheetHeaders_(name, originalHeaders)
     : originalHeaders.map(h => String(h == null ? '' : h).trim());
   const originals = values.slice(1).map(row => row.slice());
-  const table = { name, sheet, headers, originalHeaders, originals,
+  const table = { name, sheet, headers, originalHeaders, originals, rowOffset,
     rows: originals.map((values, index) => ({ source: index + 1, values: values.slice() })) };
   SYNC_TX_.tables[name] = table;
   return table;
@@ -96,15 +121,15 @@ function syncTxIndexes_() {
     const retained = new Set(source.rows.map(row => row.source));
     const idColumn = source.headers.indexOf(def.idColumn);
     const removedIds = new Set(source.originals.filter((row, i) => !retained.has(i + 1)).map(row => String(row[idColumn] || '')));
-    const changed = source.rows.map((row, i) => ({ row, rowNumber: i + 2 }))
-      .filter(({row, rowNumber}) => row.source === null || row.source + 1 !== rowNumber ||
+    const changed = source.rows.map((row, i) => ({ row, rowNumber: i + 2 + (source.rowOffset || 0) }))
+      .filter(({row, rowNumber}) => row.source === null || row.source + 1 + (source.rowOffset || 0) !== rowNumber ||
         JSON.stringify(row.values) !== JSON.stringify(source.originals[row.source - 1]));
     if (!changed.length && !removedIds.size) return;
     syncTxInit_(def.indexSheet, def.headers);
     const table = syncTxTable_(def.indexSheet);
     // A normal save updates only affected IDs. Rebuilding every existing index
     // row converted dates/reordered records and could exceed the batch limit.
-    const targets = table.originals.length ? changed : source.rows.map((row, i) => ({row, rowNumber:i + 2}));
+    const targets = table.originals.length ? changed : source.rows.map((row, i) => ({row, rowNumber:i + 2 + (source.rowOffset || 0)}));
     const desired = new Map(targets.map(({row, rowNumber}) => {
       const built = def.build(rowObjectFromHeaders_(source.headers, row.values, true, source.name), rowNumber);
       const pointerOnly=row.source!==null && JSON.stringify(row.values)===JSON.stringify(source.originals[row.source-1]);
@@ -138,11 +163,13 @@ function syncCell_(value, header) {
   return { userEnteredValue: { stringValue: String(value) } };
 }
 function syncTxRequests_() {
-  const requests = [], usedIds = new Set(getSpreadsheet(SYNC_RECEIPTS_).getSheets().map(sheet => sheet.getSheetId()));
+  const requests = [];
+  let usedIds;
   Object.values(SYNC_TX_.tables).forEach(table => {
     let sheetId = table.sheet && table.sheet.getSheetId();
     if (!table.headers.length) return;
     if (sheetId == null) {
+      if (!usedIds) usedIds = new Set(getSpreadsheet(SYNC_RECEIPTS_).getSheets().map(s => s.getSheetId()));
       do { sheetId = Math.floor(Math.random() * 2000000000) + 1; } while (usedIds.has(sheetId));
       usedIds.add(sheetId);
       requests.push({ addSheet: { properties: { sheetId, title: table.name, gridProperties: { rowCount: Math.max(100, table.rows.length + 2), columnCount: Math.max(26, table.headers.length) } } } });
@@ -170,7 +197,7 @@ function syncTxRequests_() {
       for (let i = 0; i <= table.headers.length; i++) {
         const changed = i < table.headers.length && String(old[i] == null ? '' : old[i]) !== String(row.values[i] == null ? '' : row.values[i]);
         if (changed && start < 0) start = i;
-        if (!changed && start >= 0) { write(row.source, start, row.values.slice(start, i)); start = -1; }
+        if (!changed && start >= 0) { write(row.source + (table.rowOffset || 0), start, row.values.slice(start, i)); start = -1; }
       }
     });
     const retained = new Set(table.rows.map(row => row.source));

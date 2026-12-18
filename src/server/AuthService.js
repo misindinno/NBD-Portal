@@ -28,12 +28,12 @@ function getCurrentUser(email, includeWriteToken) {
   });
 }
 
-function getCurrentUserByEmail_(email) {
+function getCurrentUserByEmail_(email, includeWriteToken, primed = false) {
   if (!email) return respond(null, 'Could not identify user.');
   const normalised = email.trim().toLowerCase();
   const baseUser = _getUserByEmailIndexed_(normalised);
   if (!baseUser) return respond(null, 'ACCESS_DENIED');
-  const access = getPortalAccessForUser_(baseUser, normalised);
+  const access = getPortalAccessForUser_(baseUser, normalised, undefined, primed);
   if (access && !isActiveUserValue(access['Is Active'])) return respond(null, 'ACCESS_DENIED');
   const user = mergeUserPortalAccess_(baseUser, access);
   const role = normalizeStaffPermission(user['Permission'] || user['Role']);
@@ -74,12 +74,12 @@ function ensureUserPortalAccessSheet_() {
   safeInitHeaders(SHEET_NAMES.USER_PORTAL_ACCESS, portalAccessHeaders_());
 }
 
-function getPortalAccessForUser_(user, email, portalKey) {
+function getPortalAccessForUser_(user, email, portalKey, primed = false) {
   const key = String(portalKey || currentPortalKey_()).trim().toUpperCase();
   const userId = getStaffUserId(user, email);
   const normEmail = String(email || user['Email Address'] || '').trim().toLowerCase();
   try {
-    ensureUserPortalAccessSheet_();
+    if (!primed) ensureUserPortalAccessSheet_();
     return getAllRows(SHEET_NAMES.USER_PORTAL_ACCESS).find(r =>
       String(r['Portal Key'] || '').trim().toUpperCase() === key &&
       (

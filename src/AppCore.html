@@ -192,13 +192,14 @@ const api = {
         ? await PagePreview.get(fn, []).catch(() => null) : null;
       const knownHolds = previousHolds?.data?.manifest;
       let result = syncWrite
-        ? await PortalSync.submit(fn, args, {background: ['apiMarkFollowupDoneDirect','apiArchiveLead','apiArchiveLeads','apiRestoreArchivedLead','apiSaveBulkRows'].includes(fn)})
+        ? await PortalSync.submit(fn, args, {background: ['apiSaveFollowupRemark','apiMarkFollowupDoneDirect','apiArchiveLead','apiArchiveLeads','apiRestoreArchivedLead','apiSaveBulkRows'].includes(fn)})
         : knownHolds?.length ? await api._read(fn, token, knownHolds)
         : previewRead ? await api._read(fn, token, ...args)
         : fn === 'apiGetLeads' && typeof LeadReadCache !== 'undefined' && LeadReadCache.enabled() ? await LeadReadCache.load()
         : typeof PortalReadCache !== 'undefined' && PortalReadCache.handles(fn)
           ? await PortalReadCache.get(fn, args[0] || {}) : await api._read(fn, token, ...args);
       if (authGeneration !== AuthToken.generation || (token !== api._token() && !AuthToken.renewedTokens.has(token))) throw new Error('SESSION_EXPIRED: Session changed during request.');
+      if (fn === 'apiSaveFollowupRemark' && result && !result.confirmedAtMs) result.confirmedAtMs = Date.now();
       if (knownHolds?.length && result.manifest) {
         const byRevision = new Map(previousHolds.data.rows.map(row=>[row.revision,row]));
         for (const row of result.rows) byRevision.set(row.revision,row);
@@ -293,6 +294,7 @@ const api = {
   getFollowupHistory:  (f)     => api._authedRead('apiGetFollowupHistory', f),
   getFollowupPageSnapshot: (o)  => api._authedRead('apiGetFollowupPageSnapshot', o || {}),
   saveFollowupDirect:  (p)     => api._authedRead('apiSaveFollowupDirect', p || {}),
+  saveFollowupRemark: (id, data, operation) => api._authedRead('apiSaveFollowupRemark', id, data, operation),
   markFollowupDoneDirect: (id, p) => api._authedRead('apiMarkFollowupDoneDirect', id, p || {}),
   getLeadActivityLogs: (f)     => api._authedRead('apiGetLeadActivityLogs', f),
   getTodayActivitySnapshot: ()  => api._authedRead('apiGetTodayActivitySnapshot'),

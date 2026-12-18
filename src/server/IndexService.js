@@ -205,11 +205,11 @@ function rebuildIndexAfterDelete_(sheetName) {
   if (_indexDefinitionForSheet_(sheetName)) rebuildIndexForSheet_(sheetName);
 }
 
-function findRowIndexWithoutIndex_(sheetName, idColumn, idValue) {
+function findRowIndexWithoutIndex_(sheetName, idColumn, idValue, headers) {
   const sheet = getSheet(sheetName);
   const lastRow = sheet.getLastRow();
   if (lastRow < 2) return -1;
-  const col = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getValues()[0].map(String).indexOf(String(idColumn));
+  const col = (headers || sheet.getRange(1, 1, 1, sheet.getLastColumn()).getValues()[0]).map(String).indexOf(String(idColumn));
   if (col === -1) return -1;
   const hit = sheet.getRange(2, col + 1, lastRow - 1, 1)
     .createTextFinder(String(idValue)).matchEntireCell(true).matchCase(true)

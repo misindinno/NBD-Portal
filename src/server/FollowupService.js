@@ -163,6 +163,46 @@ function _assertNonFinalLeadHasOpenFollowup_(lead, stage) {
   }
 }
 
+// Each click owns a single Sheets batch. The unique range and all changes
+// commit together. Only retries of that exact click share its operation ID.
+function appendFollowupRemark_(user, operation, followupId, data) {
+  if (!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(operation || '')) throw new Error('Invalid operation ID.');
+  const key = 'remark_' + leadCacheDigest_([user.id, operation]);
+  const historyId = key + '_' + leadCacheDigest_([followupId, leadCacheCanonicalValue_(data)]);
+  const table = SHEET_NAMES.FOLLOWUP_HISTORY;
+  let requests, result, stamps;
+  SYNC_TX_ = {tables: {}, stamps: {}, remark: {historyId, followupId, user}};
+  try {
+    primeRemarkRows_(followupId, data);
+    const saved = markFollowupDone(followupId, data, user.email);
+    if (!saved.success) throw new Error(saved.error);
+    result = saved.data;
+    syncTxIndexes_();
+    requests = syncTxRequests_();
+    const historySheet = syncTxTable_(table).sheet;
+    const sheetId = historySheet ? historySheet.getSheetId() :
+      requests.find(r => r.addSheet?.properties.title === table).addSheet.properties.sheetId;
+    requests.push({addNamedRange: {namedRange: {namedRangeId: key, name: key,
+      range: {sheetId, startRowIndex: 0, endRowIndex: 1, startColumnIndex: 0, endColumnIndex: 1}}}});
+    stamps = SYNC_TX_.stamps;
+  } finally {
+    SYNC_TX_ = null;
+  }
+  try {
+    Sheets.Spreadsheets.batchUpdate({requests}, SPREADSHEET_ID);
+  } catch (error) {
+    // Check the receipt only after an uncertain write. Never repeat its
+    // stage change or return an old patch over a newer follow-up.
+    const existing = getRowByIndexedId_(table, 'History ID', historyId);
+    if (!existing || existing['Done By'] !== user.id || existing['Follow-up ID'] !== followupId ||
+        existing['Lead ID'] !== result.leadId) throw error;
+    result = {history: existing, leadId: result.leadId, repeated: true};
+  }
+  _invalidateReadCache_();
+  Object.keys(stamps).forEach(_bumpStamp);
+  return result;
+}
+
 function _followupDoneStep_(step, fn) {
   try {
     return typeof withDiagnosticSpan_ === 'function'
@@ -175,22 +215,26 @@ function _followupDoneStep_(step, fn) {
 
 function markFollowupDone(followupId, data, email) {
   _followupDoneStep_('checking follow-up sheets', () => ensureFollowupSheets_());
-  const user = _followupDoneStep_('checking access', () => requireRoleForEmail_(['ADMIN', 'MANAGER', 'SALES', 'USER'], email));
+  // Already queued legacy completions keep their original validation contract.
+  const entry = typeof SYNC_TX_ !== 'undefined' && SYNC_TX_ && SYNC_TX_.remark;
+  const user = entry ? entry.user : _followupDoneStep_('checking access', () => requireRoleForEmail_(['ADMIN', 'MANAGER', 'SALES', 'USER'], email));
   const row = _followupDoneStep_('loading the follow-up', () => getRowByIndexedId_(SHEET_NAMES.FOLLOWUPS, 'Follow-up ID', followupId));
   if (!row) return respond(null, 'Follow-up not found.');
+  if (entry) entry.leadId = row['Lead ID'];
 
   const lead = row['Lead ID']
     ? _followupDoneStep_('loading the lead', () => getRowByIndexedId_(SHEET_NAMES.LEADS, 'Lead ID', row['Lead ID']))
     : null;
   if (row['Lead ID'] && !lead) return respond(null, 'Linked lead not found.');
+  if (entry && lead && (!_canReadAssignedRow(lead, user) || _isArchivedLead_(lead))) return respond(null, 'Permission denied.');
   if (!_canWriteFollowupRow(row, lead, user)) return respond(null, 'Permission denied.');
 
-  const doneDate = formatDate(data['Done Date'] || today());
-  const nextDate = formatDate(data['Next Follow-up Date'] || data['Next Planned Date'] || '');
+  const doneDate = entry ? today() : formatDate(data['Done Date'] || today());
+  let nextDate = formatDate(data['Next Follow-up Date'] || data['Next Planned Date'] || '');
   const remark = String(data['Remark'] || '').trim();
   const wasProductive = String(data['Was Productive'] || '').trim();
-  if (!remark) return respond(null, 'Done remark is required.');
-  if (!['Yes', 'No'].includes(wasProductive)) return respond(null, 'Was the call Productive is required.');
+  if (!entry && !remark) return respond(null, 'Done remark is required.');
+  if (!entry && !['Yes', 'No'].includes(wasProductive)) return respond(null, 'Was the call Productive is required.');
 
   // Pre-validate stage before any writes to avoid partial-write inconsistency
   const skipped = data['__stage_skipped'] === 'true' || data['__stage_skipped'] === true;
@@ -200,26 +244,32 @@ function markFollowupDone(followupId, data, email) {
     if (_isLeadPushedToNbd_(lead)) return respond(null, 'Lead is already pushed to NBD and cannot be moved in LQ.');
     stage = queryRows(SHEET_NAMES.STAGES, r => r['Stage ID'] === data['Updated Stage ID'])[0];
     if (!stage) return respond(null, 'Selected stage not found.');
-    const moveCheck = _validateLeadStageMove_(lead['Stage ID'], data['Updated Stage ID']);
-    if (!moveCheck.ok) return respond(null, moveCheck.message);
-    preparedLeadForStage = _prepareLeadPayload(data, data['Updated Stage ID'], lead, skipped);
+    if (!entry) {
+      const moveCheck = _validateLeadStageMove_(lead['Stage ID'], data['Updated Stage ID']);
+      if (!moveCheck.ok) return respond(null, moveCheck.message);
+      preparedLeadForStage = _prepareLeadPayload(data, data['Updated Stage ID'], lead, skipped);
+    }
   }
 
-  const currentStage = lead
+  const currentStage = lead && !stage
     ? queryRows(SHEET_NAMES.STAGES, r => r['Stage ID'] === lead['Stage ID'])[0]
     : null;
   const finalStageAfterSave = Boolean(lead && _leadStageIsFinal_(stage || currentStage));
-  if (!finalStageAfterSave && !nextDate) {
+  const keepSchedule = entry && !finalStageAfterSave && !nextDate;
+  if (entry && finalStageAfterSave) nextDate = '';
+  if (!entry && !finalStageAfterSave && !nextDate) {
     return respond(null, 'Next planned date is required until the lead reaches a final stage.');
   }
-  if (nextDate) {
+  if (!entry && nextDate) {
     const nextCheck = _validateNextPlannedDateLimit_(nextDate);
     if (!nextCheck.ok) return respond(null, nextCheck.message);
   }
 
-  const statusAfter = nextDate ? 'Open' : 'Closed';
+  const statusAfter = keepSchedule ? row.Status || 'Open' : nextDate ? 'Open' : 'Closed';
+  if (entry) syncTxInit_(SHEET_NAMES.FOLLOWUP_HISTORY, ['Issues']);
   const history = {
-    'History ID': generateUUID(),
+    'History ID': entry ? entry.historyId : generateUUID(),
+    ...(entry ? {Issues: String(data.Issues || '')} : {}),
     'Follow-up ID': followupId,
     'Lead ID': row['Lead ID'] || '',
     'Planned Date': _plannedDate(row),
@@ -230,7 +280,7 @@ function markFollowupDone(followupId, data, email) {
     'Was Productive': wasProductive,
     'Remark': remark,
     'Outcome': data['Outcome'] || row['Outcome'] || '',
-    'Next Planned Date': nextDate,
+    'Next Planned Date': keepSchedule ? row['Next Follow-up Date'] || row['Planned Date'] || '' : nextDate,
     'Status After': statusAfter,
     'Stage ID': row['Stage ID'] || lead && lead['Stage ID'] || '',
     'Updated Stage ID': data['Updated Stage ID'] || row['Updated Stage ID'] || '',
@@ -242,7 +292,10 @@ function markFollowupDone(followupId, data, email) {
     'Outcome': nextDate ? '' : (data['Outcome'] || row['Outcome'] || ''),
     'Updated At': now()
   };
-  if (nextDate) {
+  if (keepSchedule) {
+    delete followupPatch.Outcome;
+    if (stage) followupPatch['Stage ID'] = stage['Stage ID'];
+  } else if (nextDate) {
     followupPatch['Planned Date'] = nextDate;
     followupPatch['Next Follow-up Date'] = nextDate;
     followupPatch['Next Action'] = data['Next Action'] || row['Next Action'] || '';
@@ -276,8 +329,16 @@ function markFollowupDone(followupId, data, email) {
       'Next Follow-up Date': nextDate,
       'Updated At': now()
     };
-    if (stage) {
+    if (keepSchedule) delete leadPatch['Next Follow-up Date'];
+    // Concurrent entries may select the same stage. The second still owns
+    // its supplied field values even if the first has already moved the lead.
+    if (entry && data['Updated Stage ID']) {
+      preparedLeadForStage = Object.fromEntries(Object.entries(data).filter(([,v]) => v !== '' && v != null));
+    }
+    if (preparedLeadForStage) {
       _followupDoneStep_('saving stage fields', () => upsertCustomFieldValues_('Leads', lead['Lead ID'], preparedLeadForStage, user.id, data['Updated Stage ID']));
+    }
+    if (stage) {
       leadPatch['Stage ID'] = data['Updated Stage ID'];
       leadPatch['Stage Updated At'] = now();
       const nextStatus = _leadStatusForStage(stage);

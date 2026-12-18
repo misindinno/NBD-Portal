@@ -243,7 +243,7 @@ function getTodayActivitySnapshotFast_(user) {
     rows = sheetApiBatchGetRows_([
       { sheetName: SHEET_NAMES.LEADS, range: 'A:AZ' },
       { sheetName: SHEET_NAMES.FOLLOWUPS, range: 'A:AZ' },
-      { sheetName: SHEET_NAMES.FOLLOWUP_HISTORY, range: 'A:P' },
+      { sheetName: SHEET_NAMES.FOLLOWUP_HISTORY, range: 'A:AZ' },
       { sheetName: SHEET_NAMES.LEAD_ACTIVITY_LOGS, range: 'A:H' }
     ]);
   } finally { _bootstrapReadMode_ = false; }
@@ -305,7 +305,7 @@ function getFollowupPageSnapshotFast_(user, options) {
     { sheetName: SHEET_NAMES.LEADS, range: 'A:AZ' },
     { sheetName: SHEET_NAMES.FOLLOWUPS, range: 'A:AZ' }
   ];
-  if (includeHistory) specs.push({ sheetName: SHEET_NAMES.FOLLOWUP_HISTORY, range: 'A:O' });
+  if (includeHistory) specs.push({ sheetName: SHEET_NAMES.FOLLOWUP_HISTORY, range: 'A:AZ' });
   // One-shot, per-navigation read (not the 15s poll): use the Sheets API batchGet
   // path — a single call for just these ranges — instead of three full-sheet
   // SpreadsheetApp reads. The circuit breaker + SpreadsheetApp fallback still apply.
