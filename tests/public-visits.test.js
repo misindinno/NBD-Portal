@@ -1,4 +1,15 @@
 const test=require('node:test'), assert=require('node:assert/strict'), fs=require('node:fs'), vm=require('node:vm');
+test('default visit pages load only IDs and the requested row span across gaps',()=>{
+  const {c,rows,allow}=setup();
+  allow();
+  for(let i=1;i<=105;i++) rows.push([i===3?'':String(i),'','',String(i)]);
+  const sheet=c.getSheet(), original=sheet.getRange, ranges=[];
+  sheet.getRange=(...args)=>{ranges.push(args);return original(...args);};
+  const data=c.apiVisitManagement('t',{page:3}).data;
+  assert.equal(data.total,104);
+  assert.deepEqual(Array.from(data.rows,r=>r['Visit ID']),['5','4','2','1']);
+  assert.deepEqual(ranges,[[2,1,105,1],[2,1,5,11]]);
+});
 function setup(){
  const rows=[], props={}, cache={}, clients=[{'Lead ID':'client-1','Company Name':'Test Client',Phone:'PRIVATE',Email:'PRIVATE'}];let allowed=false;
  const sheet={getLastRow:()=>rows.length+1,getMaxRows:()=>1000,getRange(r,c,h,w){return {getDisplayValues:()=>rows.slice(r-2,r-2+h).map(a=>a.slice(c-1,c-1+w).map(String)),setValues(v){v.forEach((a,i)=>{rows[r-2+i]=rows[r-2+i]||[];a.forEach((x,j)=>rows[r-2+i][c-1+j]=x);});},createTextFinder(value){return {matchEntireCell(){return this;},matchCase(){return this;},useRegularExpression(){return this;},findNext(){const i=rows.findIndex(a=>String(a[c-1])===value);return i<0?null:{getRow:()=>i+2};}};}};}};

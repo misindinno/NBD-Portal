@@ -8,7 +8,14 @@ const {syncFixture} = require('./helpers/sync-fixture');
 
 function setup() {
   const f = syncFixture(), {c} = f;
-  c.LockService.getScriptLock = () => { throw Error('Unexpected lock'); };
+  const getLock = c.LockService.getScriptLock;
+  c.LockService.getScriptLock = () => {
+    const lock = getLock();
+    return {
+      tryLock(ms) { assert.equal(ms,0); return !f.state.busy && lock.tryLock(ms); },
+      releaseLock: () => lock.releaseLock()
+    };
+  };
   c._validateNextPlannedDateLimit_ = c._validateLeadStageMove_ = c._validateCustomFieldValue = () => {
     throw Error('Unexpected form validation');
   };
@@ -33,7 +40,20 @@ function setup() {
   return f;
 }
 
-test('full follow-up actions save together without a lock or field validation, also on non-first rows', () => {
+test('contended commits never wait or acknowledge a missing entry',()=>{
+  const f=setup(), id=randomUUID();
+  f.state.busy=true;
+  const busy=f.submit({Remark:'retry'},id);
+  assert.equal(busy.success,false);
+  assert.equal(busy.code,'REMARK_BUSY');
+  assert.equal(f.requests.length,0);
+  f.state.busy=false;
+  f.save({Remark:'retry'},id);
+  f.save({Remark:'retry'},id);
+  assert.equal(f.rows('FOLLOWUP_HISTORY').length,1);
+});
+
+test('full follow-up actions save together without waiting for a lock or field validation, also on non-first rows', () => {
   const f = setup();
   for (const [table,key] of [['LEAD_MASTER','Lead ID'],['FOLLOWUPS','Follow-up ID']]) {
     const grid=f.tables.get(table).data;
@@ -117,10 +137,58 @@ test('a delayed entry and a later entry for the same follow-up retain both histo
   assert.equal(f.rows('FOLLOWUPS')[0]['Planned Date'],'2027-05-12');
 });
 
+test('next planned date is mandatory until the current or selected stage is final',async()=>{
+  const source=read('src/FollowupForms.html'), stages=read('src/Followups.html');
+  const selected={value:''}, marker={}, help={}, saved=[];
+  const date={value:'',reportValidity(){return !this.required || !!this.value;}};
+  const controls={'#fu-next-date':date,'#fu-next-date-required':marker,'#fu-next-date-help':help,
+    '[name="Updated Stage ID"]':selected,'[type=submit]':{}};
+  let submit;
+  const form={dataset:{currentFinalStage:'false'},querySelector:s=>controls[s],addEventListener:(_,fn)=>{submit=fn;}};
+  const c=vm.createContext({crypto:{randomUUID}, App:{config:{allStages:[
+    {'Stage ID':'S2','Is Final Stage':false},{'Stage ID':'S3','Is Final Stage':'TRUE'}
+  ]}},setButtonLoading(){},collectLeadFormPayload:async()=>({'Next Follow-up Date':date.value}),
+    api:{saveFollowupRemark:async(_,payload)=>saved.push(payload)}});
+  vm.runInContext(stages.slice(stages.indexOf('function _fuIsFinalStage('),stages.indexOf('function _fuPlannedDate(')),c);
+  vm.runInContext(source.replace(/^<script>\s*/,'').replace(/<\/script>\s*$/,''),c);
+  c._finishFollowupDoneSave=()=>{};
+  c._bindFollowupRemarkSubmit({dataset:{followupTab:'remark'},remove(){}},form,'F1');
+  for(const stage of ['', 'S2']) {
+    selected.value=stage;
+    c._updateDoneNextDateRequirement(form);
+    assert.equal(date.required,true);
+    assert.equal(date.disabled,false);
+    assert.equal(marker.hidden,false);
+    assert.match(help.textContent,/Required/);
+    await submit({preventDefault(){}});
+    assert.equal(form.dataset.submitting,undefined);
+    assert.equal(saved.length,0);
+  }
+  date.value='2027-01-05';
+  selected.value='S3';
+  c._updateDoneNextDateRequirement(form);
+  assert.equal(date.required,false);
+  assert.equal(date.disabled,true);
+  assert.equal(marker.hidden,true);
+  assert.equal(date.value,'');
+  await submit({preventDefault(){}});
+  assert.equal(saved.length,1);
+  assert.equal('Next Follow-up Date' in saved[0],false);
+  selected.value='';
+  c._updateDoneNextDateRequirement(form);
+  assert.equal(date.required,true);
+  assert.equal(date.disabled,false);
+  form.dataset.currentFinalStage='true';
+  c._updateDoneNextDateRequirement(form);
+  assert.equal(date.required,false);
+  assert.equal(date.disabled,true);
+  assert.equal(marker.hidden,true);
+});
+
 test('submit disables the clicked button immediately, forwards every action once and displays confirmation time',async()=>{
   const source=read('src/FollowupForms.html'), buttons=[], calls=[], notices=[];
   let submit, resolve;
-  const form={dataset:{},addEventListener:(_,cb)=>{submit=cb;},querySelector:()=>buttons[0]};
+  const form={dataset:{},addEventListener:(_,cb)=>{submit=cb;},querySelector:s=>s==='#fu-next-date'?{reportValidity:()=>true}:buttons[0]};
   const payload={Remark:'','Next Follow-up Date':'2027-01-05','Updated Stage ID':'S2',Issues:'Other',colour:'green'};
   const c=vm.createContext({crypto:{randomUUID},Date:{now:()=>1000},setButtonLoading:b=>{b.disabled=true;},
     collectLeadFormPayload:async()=>payload,_markDoneClosesFollowup:()=>false,toast:msg=>notices.push(msg),

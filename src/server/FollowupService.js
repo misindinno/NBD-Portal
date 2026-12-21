@@ -62,8 +62,8 @@ function getLeadActivityLogs(filters) {
 }
 
 function saveFollowup(data, email) {
-  ensureFollowupSheets_();
   const user = requireRoleForEmail_(['ADMIN'], email);
+  ensureFollowupSheets_();
   let lead = null;
   let stage = null;
   let preparedLeadForStage = null;
@@ -188,8 +188,20 @@ function appendFollowupRemark_(user, operation, followupId, data) {
   } finally {
     SYNC_TX_ = null;
   }
+  // Concurrent appendCells batches can both return success while one
+  // history row disappears. Never wait on the lock or hold it during reads.
+  const commit = LockService.getScriptLock();
+  if (!commit.tryLock(0)) {
+    const error = new Error('Remark commit busy. Retry the same operation.');
+    error.code = 'REMARK_BUSY';
+    throw error;
+  }
   try {
-    Sheets.Spreadsheets.batchUpdate({requests}, SPREADSHEET_ID);
+    try {
+      Sheets.Spreadsheets.batchUpdate({requests}, SPREADSHEET_ID);
+    } finally {
+      commit.releaseLock();
+    }
   } catch (error) {
     // Check the receipt only after an uncertain write. Never repeat its
     // stage change or return an old patch over a newer follow-up.

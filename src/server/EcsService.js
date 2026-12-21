@@ -13,7 +13,12 @@ function ecsRows_(name){return syncTxHandles_(name)?syncTxRows_(name):getAllRows
 function ecsParse_(value){if(value&&typeof value==='object')return value;try{return JSON.parse(value||'{}');}catch(_){return {};}}
 function ecsText_(v,max,min){if(v!=null&&typeof v!=='string')throw new Error('Invalid ECS field.');const s=String(v||'').trim();if(s.length>(max||200)||s.length<(min||0)||/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/.test(s))throw new Error('Invalid or missing ECS field.');return s;}
 function ecsId_(id){if(!/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(id||''))throw new Error('Invalid ECS request reference.');return id;}
-function ecsDirectory_(){return _ecsAssignableUsers_();}
+function ecsDirectory_(){
+  const ctx = typeof REQUEST_CONTEXT_ !== 'undefined' && REQUEST_CONTEXT_;
+  if (!ctx) return _ecsAssignableUsers_();
+  if (!ctx.ecsDirectory) ctx.ecsDirectory = _ecsAssignableUsers_();
+  return ctx.ecsDirectory;
+}
 function ecsVisible_(row,user){
   if(user.role==='ADMIN')return true;
   const assignee=String(row.assignedTo||'').toLowerCase();
@@ -29,12 +34,29 @@ function ecsClientDirectory_(){
   // Keep imported IDs stable: existing queries reference these IDs, not the local alias.
   return [...imported.map(r=>({...r,assignedId:local.find(l=>l.sourceKey===r.sourceKey&&l.sourceRecordId===r.sourceRecordId)?.assignedId})),...local.filter(l=>!imported.some(r=>l.sourceKey===r.sourceKey&&l.sourceRecordId===r.sourceRecordId))];
 }
-function ecsClientVisible_(client,user){if(user.role==='ADMIN')return true;if(client.sourceKey==='lq-portal'&&client.assignedId)return _canReadAssignedRow({'Assigned To':client.assignedId},user);return ecsRows_('ECS_QUERIES').some(q=>q.clientId===client.id&&ecsVisible_(q,user));}
+function ecsClientVisible_(client,user,visibleIds){
+  if(user.role==='ADMIN') return true;
+  if(client.sourceKey==='lq-portal' && client.assignedId) return _canReadAssignedRow({'Assigned To':client.assignedId},user);
+  if(visibleIds) return visibleIds().has(client.id);
+  return ecsRows_('ECS_QUERIES').some(q=>q.clientId===client.id && ecsVisible_(q,user));
+}
 function ecsActivity_(queryId,user,action,details){syncTxInsert_('ECS_ACTIVITIES',{id:generateUUID(),queryId,actor:user.email||'Public form',action,details:JSON.stringify(details),createdAt:new Date().toISOString()});}
 function ecsInitialize_(){ecsAssert_();Object.keys(ECS_TABLES_).forEach(n=>safeInitHeaders(n,ECS_TABLES_[n]));safeInitHeaders(SYNC_RECEIPTS_,SYNC_RECEIPT_HEADERS_);return {ready:true};}
 function apiEcsInitialize(token){_currentApiToken_=token||'';return apiGuard_('apiEcsInitialize',()=>{const u=ecsUser_(true,true);if(u.role!=='ADMIN')throw new Error('Permission denied.');return respond(ecsInitialize_());});}
 function apiEcsOptions(token){_currentApiToken_=token||'';return apiGuard_('apiEcsOptions',()=>{const u=ecsUser_();return respond({statuses:ECS_STATUSES_,kinds:ECS_KINDS_,canEdit:u.role!=='VIEWER'&&(u.role==='ADMIN'||userHasModule(u,'ECSEdit')),canManage:u.role!=='VIEWER'&&(u.role==='ADMIN'||userHasModule(u,'ECSManage')),assignees:ecsDirectory_().filter(a=>u.role==='ADMIN'||_canReadAssignedRow({'Assigned To':a.id},u)),url:ScriptApp.getService().getUrl().replace(/\/dev$/,'/exec')+'?page=ecs-form',enabled:PropertiesService.getScriptProperties().getProperty('ECS_PUBLIC_PAUSED')!=='true',portals:ecsConnectedPortals_().map(p=>({key:p.key,name:p.name}))});});}
-function apiEcsClients(token,search){_currentApiToken_=token||'';return apiGuard_('apiEcsClients',()=>{const u=ecsUser_(),s=ecsText_(search,100,2).toLowerCase();return respond(ecsClientDirectory_().filter(c=>ecsClientVisible_(c,u)&&[c.name,c.phone,c.city].join(' ').toLowerCase().includes(s)).slice(0,50));});}
+function apiEcsClients(token,search){
+  _currentApiToken_=token||'';
+  return apiGuard_('apiEcsClients',()=>{
+    const u=ecsUser_(), s=ecsText_(search,100,2).toLowerCase();
+    let ids;
+    const visibleIds=()=>{
+      if(!ids) ids=new Set(ecsRows_('ECS_QUERIES').filter(q=>ecsVisible_(q,u)).map(q=>q.clientId));
+      return ids;
+    };
+    const clients=ecsClientDirectory_().filter(c=>[c.name,c.phone,c.city].join(' ').toLowerCase().includes(s) && ecsClientVisible_(c,u,visibleIds));
+    return respond(clients.slice(0,50));
+  });
+}
 function apiEcsSetPublicEnabled(token,enabled){_currentApiToken_=token||'';return apiGuard_('apiEcsSetPublicEnabled',()=>{ecsUser_(true,true);if(typeof enabled!=='boolean')throw new Error('Invalid setting.');PropertiesService.getScriptProperties().setProperty('ECS_PUBLIC_PAUSED',String(!enabled));return respond({enabled});});}
 function apiEcsPublicClients(search){return apiGuard_('apiEcsPublicClients',()=>{ecsAssert_();if(PropertiesService.getScriptProperties().getProperty('ECS_PUBLIC_PAUSED')==='true')return respond([]);const s=ecsText_(search,100,3).toLowerCase();return respond(ecsClientDirectory_().filter(c=>[c.name,c.city].join(' ').toLowerCase().includes(s)).slice(0,20).map(c=>({id:c.id,name:c.name,city:c.city,state:c.state,sourceName:c.sourceName,maskedPhone:'••••••'+String(c.phone||'').replace(/\D/g,'').slice(-4)})));});}
 function ecsPublicPayload_(input){

@@ -58,7 +58,10 @@ function syncTxTable_(name) {
   } else if(sheet && SYNC_TX_.apiRead) {
     if(!SYNC_TX_.apiValues) {
       const existing=new Set(getSpreadsheet(SYNC_RECEIPTS_).getSheets().map(s=>s.getName()));
-      const names=[SHEET_NAMES.LEADS,SHEET_NAMES.FOLLOWUPS,SHEET_NAMES.FOLLOWUP_HISTORY,SHEET_NAMES.LEAD_FIELD_VALUES,SHEET_NAMES.FOLLOWUP_FIELD_VALUES,SHEET_NAMES.IDX_LEADS,SHEET_NAMES.IDX_FOLLOWUPS,SYNC_RECEIPTS_,...(SYNC_TX_.archiveWrite?[SHEET_NAMES.LEAD_ACTIVITY_LOGS]:[])].filter(n=>existing.has(n));
+      const names=[SHEET_NAMES.LEADS, SHEET_NAMES.FOLLOWUPS, SHEET_NAMES.LEAD_FIELD_VALUES,
+        SHEET_NAMES.IDX_LEADS, SHEET_NAMES.IDX_FOLLOWUPS, SYNC_RECEIPTS_,
+        ...(SYNC_TX_.leadEdit ? ['FSR_SYNC_QUEUE'] : [SHEET_NAMES.FOLLOWUP_HISTORY,SHEET_NAMES.FOLLOWUP_FIELD_VALUES]),
+        ...(SYNC_TX_.archiveWrite ? [SHEET_NAMES.LEAD_ACTIVITY_LOGS] : [])].filter(n=>existing.has(n));
       SYNC_TX_.apiValues=syncTxReadApiTables_(names);
     }
     if(!Object.prototype.hasOwnProperty.call(SYNC_TX_.apiValues,name))Object.assign(SYNC_TX_.apiValues,syncTxReadApiTables_([name]));
@@ -246,8 +249,16 @@ function syncAtomicWrite_(user, command, run) {
     const receiptSheet = getSpreadsheet(SYNC_RECEIPTS_).getSheetByName(SYNC_RECEIPTS_);
     if (!receiptSheet) throw new Error('SYNC_SETUP_REQUIRED');
     const hash = leadCacheDigest_({ user: user.id, action: command.action, args: command.args, bases: command.bases || [] });
-    const existing = receiptSheet.getDataRange().getValues().slice(1).find(row => row[0] === command.id);
+    // Stage the receipt snapshot once. The final fresh read and uniqueness fence
+    // still guard concurrent or delayed commits.
+    const archiveWrite = ['apiArchiveLead','apiArchiveLeads','apiRestoreArchivedLead'].includes(command.action);
+    const leadEdit = command.action==='apiSaveLead' && command.args[0]?.['Lead ID'] && typeof _sheetsApiAvailable_==='function' && _sheetsApiAvailable_();
+    SYNC_TX_ = { tables: {}, stamps: {}, archiveWrite, leadEdit, apiRead:leadEdit || archiveWrite || command.action==='apiMarkFollowupDoneDirect' ||
+      user.id==='central-transfer' && command.action==='centralDisqualifiedTransfer' ||
+      user.id==='archive-transfer' && command.action==='centralArchiveTransfer', apiValues:null };
+    const existing = syncTxTable_(SYNC_RECEIPTS_).originals.find(row => row[0] === command.id);
     if (existing) {
+      SYNC_TX_ = null;
       if (existing[1] !== user.id || existing[2] !== hash) throw new Error('Invalid operation ID reuse.');
       const result = JSON.parse(existing[3]);
       const leadId = typeof result === 'string' && command.action === 'apiSaveLead' ? result : result && result.leadId;
@@ -255,10 +266,6 @@ function syncAtomicWrite_(user, command, run) {
       const visible = !leadId || lead && _canReadAssignedRow(lead, user);
       return { state: 'committed', result: visible ? result : null, repeated: true, receiptOnly: !visible };
     }
-    const archiveWrite = ['apiArchiveLead','apiArchiveLeads','apiRestoreArchivedLead'].includes(command.action);
-    SYNC_TX_ = { tables: {}, stamps: {}, archiveWrite, apiRead:archiveWrite || command.action==='apiMarkFollowupDoneDirect' ||
-      user.id==='central-transfer' && command.action==='centralDisqualifiedTransfer' ||
-      user.id==='archive-transfer' && command.action==='centralArchiveTransfer', apiValues:null };
     syncCheckBases_(user, command);
     const result = run();
     if (!result || !result.success) return { state: 'invalid', message: result && result.error || 'Validation failed.', code: result && result.code };

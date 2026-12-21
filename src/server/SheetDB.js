@@ -189,7 +189,7 @@ function findRowIndex(sheetName, idColumn, idValue) {
 function insertRow(sheetName, rowObj) {
   if (typeof syncTxHandles_ === 'function' && syncTxHandles_(sheetName)) return syncTxInsert_(sheetName, rowObj);
   return withSheetDbTiming_('write_insert', sheetName, 'write', () => {
-    _invalidateReadCache_();
+    _invalidateReadCache_(sheetName);
     const headers = getHeaders(sheetName);
     if (!headers.length) {
       throw new Error('Cannot insert row: sheet "' + sheetName + '" has no headers. Run setupSheets first.');
@@ -214,7 +214,7 @@ function insertRow(sheetName, rowObj) {
 function updateRow(sheetName, idColumn, idValue, updates) {
   if (typeof syncTxHandles_ === 'function' && syncTxHandles_(sheetName)) return syncTxUpdate_(sheetName, idColumn, idValue, updates);
   return withSheetDbTiming_('write_update', sheetName, 'write', () => {
-    _invalidateReadCache_();
+    _invalidateReadCache_(sheetName);
     // Skip the disabled API writer before acquiring a lock for a no-op attempt.
     if (!_rawWriteSafe_(Object.values(updates || {}))) return _legacyUpdateRow_(sheetName, idColumn, idValue, updates);
     const headers = getHeaders(sheetName);
@@ -301,7 +301,7 @@ function _legacyUpdateRow_(sheetName, idColumn, idValue, updates) {
 function deleteRow(sheetName, idColumn, idValue) {
   if (typeof syncTxHandles_ === 'function' && syncTxHandles_(sheetName)) return syncTxDelete_(sheetName, row => String(row[idColumn]) === String(idValue)) > 0;
   return withSheetDbTiming_('write_delete', sheetName, 'write', () => {
-    _invalidateReadCache_();
+    _invalidateReadCache_(sheetName);
     const lock = LockService.getScriptLock();
     lock.waitLock(10000);
     let outcome = _FALLBACK_;
@@ -354,7 +354,7 @@ function _legacyDeleteRow_(sheetName, idColumn, idValue) {
 function deleteAllRowsWhere(sheetName, filterFn) {
   if (typeof syncTxHandles_ === 'function' && syncTxHandles_(sheetName)) return syncTxDelete_(sheetName, filterFn);
   return withSheetDbTiming_('write_delete_many', sheetName, 'write', () => {
-    _invalidateReadCache_();
+    _invalidateReadCache_(sheetName);
     const lock = LockService.getScriptLock();
     lock.waitLock(10000);
     let result = _FALLBACK_;
@@ -408,7 +408,6 @@ function queryRows(sheetName, filterFn) {
 function safeInitHeaders(sheetName, requiredHeaders) {
   if (typeof syncTxHandles_ === 'function' && syncTxHandles_(sheetName)) return syncTxInit_(sheetName, requiredHeaders);
   return withSheetDbTiming_('write_init_headers', sheetName, 'write', () => {
-    _invalidateReadCache_();
     requiredHeaders = Array.isArray(requiredHeaders)
       ? Array.from(new Set(requiredHeaders.map(h => String(h == null ? '' : h).trim()).filter(Boolean))) : [];
     if (!requiredHeaders.length) {
@@ -424,6 +423,7 @@ function safeInitHeaders(sheetName, requiredHeaders) {
 
     // Sheet is brand new — write full header row
     if (lastCol === 0) {
+      _invalidateReadCache_(sheetName);
       sheet
         .getRange(1, 1, 1, requiredHeaders.length)
         .setValues([requiredHeaders]);
@@ -439,6 +439,7 @@ function safeInitHeaders(sheetName, requiredHeaders) {
     const missing = requiredHeaders.filter((h) => !existingHeaders.includes(h));
     if (missing.length === 0) return; // nothing to do
 
+    _invalidateReadCache_(sheetName);
     const startCol = lastCol + 1;
     sheet.getRange(1, startCol, 1, missing.length).setValues([missing]);
     _styleHeaderRow(sheet, startCol, missing.length);

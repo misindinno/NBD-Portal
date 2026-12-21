@@ -62,7 +62,20 @@ function holdPeer_(portal, here, claimed, outbound) {
       if (index<0) throw new Error('Missing routing header: '+key);
       return sheet.getRange(2,index+1,n,1).getValues();
     };
-    const ids=column('Hold ID'), states=column('State'), targets=column('Destination');
+    // One read for routing columns, never transfer contact/task payloads.
+    let routing;
+    if (typeof _sheetsApiAvailable_==='function' && _sheetsApiAvailable_()) {
+      try {
+        const ranges=['Hold ID','State','Destination'].map(key=>{
+          const col=_columnLetter_(headers.indexOf(key)+1);
+          if (!col) throw Error('Missing routing header');
+          return _a1Sheet_(HOLD_TABLE_)+'!'+col+'2:'+col+(n+1);
+        });
+        const data=Sheets.Spreadsheets.Values.batchGet(portal.book,{ranges}).valueRanges;
+        if (data?.length===3) routing=data.map(r=>Array.from({length:n},(_,i)=>r.values?.[i] || ['']));
+      } catch (_) { /* Older peers use column reads. */ }
+    }
+    const [ids,states,targets]=routing || [column('Hold ID'),column('State'),column('Destination')];
     const pending=new Set();
     ids.forEach(([id],i)=>{
       const state=states[i][0];

@@ -13,7 +13,7 @@ async function openLeadDetail(leadId, seed) {
     const snapshotLead = (snapshot.leads || []).find(l => l['Lead ID'] === leadId);
     const snapshotHistoryLoaded = !!snapshotLead && !!snapshot.includeHistory;
     let lead = snapshotLead || AppCache.getRows('leads').find(l => l['Lead ID'] === leadId) || seed || null;
-    let seedOnly = !!lead;
+    let seedOnly = !!lead, fetchedDetail = false;
     const histLoaded = snapshotHistoryLoaded || AppCache.isLoaded('followupHistory');
     const logLoaded  = AppCache.isLoaded('activityLogs');
     let followupHistory = (snapshotHistoryLoaded ? snapshot.followupHistory || [] : AppCache.getRows('followupHistory')).filter(f => f['Lead ID'] === leadId);
@@ -66,6 +66,7 @@ async function openLeadDetail(leadId, seed) {
       try {
         const saved = typeof PagePreview !== 'undefined' && await PagePreview.get('apiGetLead', [leadId]);
         data = saved ? saved.data : await api.getLead(leadId);
+        fetchedDetail = !saved && !!data?.lead;
       } catch (e) {}
       if (data && data.lead) {
         lead = data.lead;
@@ -259,6 +260,7 @@ async function openLeadDetail(leadId, seed) {
         }
       }
     };
+    if (fetchedDetail) return;
     if (hasModule('Followups')) void loadSection('tab-history', 'apiGetFollowupHistory', [{leadId}], () => api.getFollowupHistory({leadId}), data => data, _followupHistoryTable, !historyPending);
     else void loadSection('tab-history', 'apiGetLead', [leadId], () => api.getLead(leadId), data => data.followupHistory, _followupHistoryTable, !historyPending);
     let logsRequested = false;

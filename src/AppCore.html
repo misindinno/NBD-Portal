@@ -112,6 +112,21 @@ async function fetchCurrentUser() {
 // ─── API ──────────────────────────────────────────────────────────────────────
 const api = {
   async _read(fn, ...args) {
+    const remark = fn === 'apiSaveFollowupRemark' || (fn === 'apiSyncPush' && args[1]?.action === 'apiSaveFollowupRemark');
+    if (!remark) return api._readOnce(fn, ...args);
+    const generation = AuthToken.generation;
+    for (let attempt = 0; ; attempt++) {
+      try { return await api._readOnce(fn, ...args); }
+      catch (error) {
+        // Only a confirmed no-write response is safe to immediately resubmit.
+        // Keep the original operation ID, even for two identical remarks.
+        if (error.code !== 'REMARK_BUSY' || attempt >= 3) throw error;
+        await new Promise(resolve => setTimeout(resolve, 100 + Math.random() * 350 * (attempt + 1)));
+        if (generation !== AuthToken.generation) throw new Error('SESSION_EXPIRED');
+      }
+    }
+  },
+  async _readOnce(fn, ...args) {
     if (!['apiRefreshSession','apiLogin','apiLoginWithGoogle','apiLogout'].includes(fn) && args[0] && args[0] === AuthToken.get()) {
       args[0] = await AuthToken.ensure();
     }
@@ -228,8 +243,9 @@ const api = {
       if (typeof PortalSync !== 'undefined' && /^apiGet|^apiClientFactoryVisitList/.test(fn)) PortalSync.observe(result, fn === 'apiGetLead');
       if (directWrite && typeof LeadReadCache !== 'undefined') await LeadReadCache.invalidate();
       if (directWrite && typeof PortalReadCache !== 'undefined') await PortalReadCache.invalidate();
-      if (directWrite && typeof SheetMirror !== 'undefined') { SheetMirror.invalidate(); refreshSheetMirror(); }
-      if (directWrite && typeof refreshActivePagePreviews === 'function') void refreshActivePagePreviews();
+      if (directWrite && typeof SheetMirror !== 'undefined') SheetMirror.invalidate(fn);
+      if (directWrite && typeof schedulePreviewRefresh === 'function') schedulePreviewRefresh();
+      else if (directWrite && typeof refreshActivePagePreviews === 'function') void refreshActivePagePreviews();
       return result;
     } catch (error) {
       const sessionLost = /SESSION_EXPIRED|ACCESS_DENIED/i.test(error.message);

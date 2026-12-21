@@ -48,21 +48,33 @@ function remarkGrid_(names, positions, followupId, move, queue) {
   const config = [SHEET_NAMES.STAGES];
   if (move) {
     config.push(SHEET_NAMES.FIELD_CONFIG);
-    append.push(SHEET_NAMES.FOLLOWUP_FIELD_VALUES);
+    append.push(SHEET_NAMES.FOLLOWUP_FIELD_VALUES, SHEET_NAMES.LEAD_FIELD_VALUES);
+    // Check only the owner column before paying for existing custom values.
+    ranges.push(_a1Sheet_(SHEET_NAMES.LEAD_FIELD_VALUES)+'!B:B');
   }
   append.forEach(name => ranges.push(_a1Sheet_(name)+'!1:1'));
   config.forEach(name => ranges.push(_a1Sheet_(name)));
   const response = Sheets.Spreadsheets.get(SPREADSHEET_ID, {
     ranges,
-    fields:'sheets(properties(sheetId,title,gridProperties(rowCount,columnCount)),data(startRow,rowData(values(effectiveValue))))'
+    fields:'sheets(properties(sheetId,title,gridProperties(rowCount,columnCount)),data(startRow,startColumn,rowData(values(effectiveValue))))'
   });
   const tables = Object.create(null);
+  let valueOwners = null;
   for (const part of response.sheets || []) {
     const {title, sheetId, gridProperties} = part.properties;
     const idx = names.indexOf(title);
     const number = idx < 0 ? 1 : positions[idx];
     const lines = new Map();
     for (const block of part.data || []) {
+      if (title === SHEET_NAMES.LEAD_FIELD_VALUES && block.startColumn === 1) {
+        valueOwners = new Set();
+        for (const row of block.rowData || []) {
+          const v = row.values?.[0]?.effectiveValue;
+          if (v?.errorValue) throw Error('Unreadable custom value owner');
+          valueOwners.add(String(v?.stringValue ?? v?.numberValue ?? v?.boolValue ?? ''));
+        }
+        continue;
+      }
       (block.rowData || []).forEach((row,i) => {
         const values = (row.values || []).map(cell => {
           const v = cell.effectiveValue;
@@ -92,6 +104,13 @@ function remarkGrid_(names, positions, followupId, move, queue) {
   if (!leadId || names.some((_,i) => i<2
     ? String(cell(i,'Follow-up ID')) !== String(followupId)
     : String(cell(i,'Lead ID')) !== String(leadId))) return null;
+  if (move) {
+    const fieldTable = tables[SHEET_NAMES.LEAD_FIELD_VALUES];
+    // Header-only data is sufficient for appendCells only when absence is proven.
+    if (fieldTable.values[0][1] !== 'Lead ID' || !valueOwners?.has('Lead ID') || valueOwners.has(String(leadId))) {
+      delete tables[SHEET_NAMES.LEAD_FIELD_VALUES];
+    }
+  }
   for (const sheetName of config) {
     _READ_CACHE_[sheetName] = _objectsFromSheetsApiValues_(tables[sheetName].values,{sheetName});
   }

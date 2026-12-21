@@ -264,9 +264,9 @@ async function openMarkFollowupDoneForm(followupId) {
           <input class="form-control" name="Done Date" type="date" value="${todayStr}" disabled>
         </div>
         <div class="form-group">
-          <label>Next Planned Date</label>
-          <input class="form-control" name="Next Follow-up Date" type="date">
-          <div id="fu-next-date-help" style="font-size:11px;color:#6b7280;margin-top:4px">Leave blank to keep the current schedule.</div>
+          <label for="fu-next-date">Next Planned Date <span id="fu-next-date-required" style="color:#dc2626" aria-hidden="true">*</span></label>
+          <input class="form-control" id="fu-next-date" name="Next Follow-up Date" type="date" aria-describedby="fu-next-date-help">
+          <div id="fu-next-date-help" style="font-size:11px;color:#6b7280;margin-top:4px" aria-live="polite"></div>
         </div>
       </div>
       <div class="form-group">
@@ -391,13 +391,15 @@ function _bindFollowupRemarkSubmit(overlay, form, followupId) {
   form.addEventListener('submit', async event => {
     event.preventDefault();
     if (form.dataset.submitting === '1' || overlay.dataset.followupTab !== 'remark') return;
+    const closesFollowup = _markDoneClosesFollowup(form);
+    if (!closesFollowup && !form.querySelector('#fu-next-date').reportValidity()) return;
     const startedAt = Date.now();
     form.dataset.submitting = '1';
     const btn = form.querySelector('[type=submit]');
     setButtonLoading(btn, 'Saving…');
     try {
       const payload = await collectLeadFormPayload(form);
-      if (_markDoneClosesFollowup(form)) delete payload['Next Follow-up Date'];
+      if (closesFollowup) delete payload['Next Follow-up Date'];
       // An uncertain direct response can be retried from this same form.
       // Every new dialog has its own ID, even for identical entries.
       const content = JSON.stringify(payload);
@@ -714,16 +716,19 @@ function _markDoneClosesFollowup(form) {
 
 function _updateDoneNextDateRequirement(form) {
   if (!form) return;
-  const finalStageCloses = form?.dataset?.currentFinalStage === 'true' || _selectedMarkDoneStageIsFinal(form);
-  const input = form.querySelector('[name="Next Follow-up Date"]');
+  const finalStageCloses = _markDoneClosesFollowup(form);
+  const input = form.querySelector('#fu-next-date');
+  const marker = form.querySelector('#fu-next-date-required');
   const help = form.querySelector('#fu-next-date-help');
   if (input) {
+    input.required = !finalStageCloses;
     input.disabled = finalStageCloses;
     if (finalStageCloses) input.value = '';
   }
+  if (marker) marker.hidden = finalStageCloses;
   if (help) help.textContent = finalStageCloses
     ? 'The final stage closes this follow-up.'
-    : 'Leave blank to keep the current schedule.';
+    : 'Required until the follow-up reaches a final stage.';
 }
 
 function _onMarkDoneStageChange(select) {

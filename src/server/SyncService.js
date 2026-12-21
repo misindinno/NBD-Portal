@@ -29,13 +29,19 @@ function syncBaseRow_(type, id, archiveRestore) {
 }
 function syncCheckBases_(user, command) {
   const targets = syncTargets_(command.action, command.args);
+  const loaded = new Map();
+  const resolve = target => {
+    const key = JSON.stringify([target.type,target.id]);
+    if (!loaded.has(key)) loaded.set(key, syncBaseRow_(target.type, target.id, command.action==='apiRestoreArchivedLead'));
+    return loaded.get(key);
+  };
   for (const target of targets.slice()) {
-    const row = syncBaseRow_(target.type, target.id, command.action==='apiRestoreArchivedLead');
+    const row = resolve(target);
     if (!row) throw new Error('SYNC_CONFLICT: Record was removed. Refresh and review your pending change.');
     if (target.type === 'followup' && row['Lead ID']) targets.push({ type: 'lead', id: String(row['Lead ID']) });
   }
   for (const target of targets) {
-    const row = syncBaseRow_(target.type, target.id, command.action==='apiRestoreArchivedLead');
+    const row = resolve(target);
     if (target.type === 'lead' && !_canReadAssignedRow(row, user)) throw new Error('Permission denied. Record access changed.');
     const base = (command.bases || []).find(base => base.type === target.type && base.id === target.id);
     if (!base || !base.values || !Object.prototype.hasOwnProperty.call(base.values, 'Updated At')) throw new Error('SYNC_CONFLICT: Open the latest record before saving.');

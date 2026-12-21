@@ -12,6 +12,7 @@ function apiGuard_(operation, fn) {
     try {
       return fn();
     } catch (e) {
+      if (e?.code === 'REMARK_BUSY') return respond(null, e.message, e.code);
       logServerError_(e, { api: caller });
       const safeError = typeof safeClientErrorMessage_ === 'function'
         ? safeClientErrorMessage_(e)
@@ -87,7 +88,9 @@ function apiBootstrapData(token) {
   return apiGuard_('apiBootstrapData', () => {
     const session = _bootstrapStep_('session', () => readAuthSession_(token));
     if (!session) return respond(null, 'SESSION_EXPIRED');
-    const userResult = _bootstrapStep_('identity', () => getCurrentUserByEmail_(session.email));
+    const primed = typeof primeRemarkAccess_ === 'function' && primeRemarkAccess_();
+    if (primed && typeof REQUEST_CONTEXT_ !== 'undefined' && REQUEST_CONTEXT_) REQUEST_CONTEXT_.accessReady = true;
+    const userResult = _bootstrapStep_('identity', () => getCurrentUserByEmail_(session.email, undefined, primed));
     if (!userResult.success) return respond(null, userResult.error || 'ACCESS_DENIED');
     refreshAuthSession_(token);
     const user = userResult.data;
@@ -166,7 +169,7 @@ function apiGetCurrentUser() {
 function apiUpdatePermissions(token) {
   return apiGuard_('apiUpdatePermissions', () => {
     _currentApiToken_ = token;
-    requireAdmin();
+    requireDiagnosticAdmin_(_apiUser());
     const results = [];
     const errors  = [];
 
@@ -818,7 +821,10 @@ function apiGetUsers(token) {
   return apiGuard_('apiGetUsers', () => {
     const user = _apiUser();
     if (!canManageUsersPermission(user)) throw new Error('Permission denied.');
-    return respond(getUsersWithPortalAccess_(currentPortalKey_(), true));
+    const fields = ['ID','User ID','Name','Title','Email Address','Job Title','Department','Permission','Role',
+      'Allowed Modules','Can Edit Config','Can Manage Users','Is Active','Portal Key','Department Scope','_Portal Access ID'];
+    return respond(getUsersWithPortalAccess_(currentPortalKey_(), true).map(row =>
+      Object.fromEntries(fields.filter(key => key in row).map(key => [key, row[key]]))));
   });
 }
 
@@ -840,7 +846,7 @@ function apiCheckNbdDuplicate(token, leadId) {
     if (!['ADMIN', 'MANAGER', 'SALES'].includes(user.role) || !hasLeadAccess) throw new Error('Permission denied.');
     const lead = getLeadCustomValues(leadId);
     if (!lead || !_canWriteLead(lead, user)) throw new Error('Permission denied.');
-    return respond(checkNbdDuplicates(leadId));
+    return respond(checkNbdDuplicates(leadId, lead));
   });
 }
 
@@ -852,7 +858,7 @@ function apiGetNbdPushContext(token, leadId) {
     if (!['ADMIN', 'MANAGER', 'SALES'].includes(user.role) || !hasLeadAccess) throw new Error('Permission denied.');
     const lead = getLeadCustomValues(leadId);
     if (!lead || !_canWriteLead(lead, user)) throw new Error('Permission denied.');
-    return respond(getNbdPushContext(leadId));
+    return respond(getNbdPushContext(leadId, lead));
   });
 }
 
@@ -944,12 +950,20 @@ function apiCreateErrorCsv(token, errorRows) {
 
 function _apiUser(remark = false) {
   if (_currentApiToken_) {
+    const ctx = typeof REQUEST_CONTEXT_ !== 'undefined' && REQUEST_CONTEXT_;
+    if (ctx && ctx.apiActor && ctx.apiToken === _currentApiToken_) return ctx.apiActor;
     const session = readAuthSession_(_currentApiToken_);
     // Token present but not in cache = session expired; tell the client to re-login.
     if (!session) throw new Error('SESSION_EXPIRED');
-    const primed = remark === true && primeRemarkAccess_();
+    const primed = ctx && (remark || /^(apiGetDataStamps|apiSyncPush|apiSaveLead|apiArchiveLeads?|apiGetLead|apiSaveFollowupDirect|apiGetFollowupHistory|apiGetLeadActivityLogs|apiGetFollowupPageSnapshot|apiGetTodayActivitySnapshot|apiGetSheetMirrorPage)$/.test(ctx.operation))
+      ? 'targeted' : remark === true && primeRemarkAccess_();
     const result = getCurrentUserByEmail_(session.email, undefined, primed);
     if (!result.success) throw new Error(result.error || 'ACCESS_DENIED');
+    if (session.userId && String(session.userId) !== String(result.data.id)) throw new Error('SESSION_EXPIRED');
+    if (ctx) {
+      ctx.apiActor = result.data;
+      ctx.apiToken = _currentApiToken_;
+    }
     refreshAuthSession_(_currentApiToken_);
     return result.data;
   }
@@ -1000,13 +1014,14 @@ function _assertCanEnqueueJob_(user, moduleName, actionType) {
     return;
   }
   if (actionType === 'saveBulkRows') {
-    _requireBulkEntry_();
+    if (!has('BulkEntry')) throw new Error('Permission denied.');
     return;
   }
   if (['saveLead', 'updateLeadStage', 'moveLeadStageWithFields', 'pushLeadToNbd'].includes(actionType)) {
     if (!canWriteLead) throw new Error('Permission denied.');
     return;
   }
+  if (actionType === 'saveFollowup' && !isAdmin) throw new Error('Permission denied. Only admins can add follow-ups.');
   if (['saveFollowup', 'markFollowupDone'].includes(actionType)) {
     if (!canWriteFollowup) throw new Error('Permission denied.');
     return;
@@ -1037,14 +1052,16 @@ function _hasAdminFullRead(user) {
 function _canReadAssignedRow(row, user) {
   if (_hasAdminFullRead(user)) return true;
   if (!_hasGlobalRead(user)) return row['Assigned To'] === user.id;
-  return _rowMatchesDepartmentScope_(row, _buildUserMapById_(), _portalDepartmentScopeSet_());
+  const scope = _portalDepartmentScopeSet_();
+  return !scope || _rowMatchesDepartmentScope_(row, _buildUserMapById_(), scope);
 }
 
 function _scopeAssignedRows(rows, user) {
   if (_hasAdminFullRead(user)) return rows || [];
   if (!_hasGlobalRead(user)) return rows.filter(r => r['Assigned To'] === user.id);
-  const userMap = _buildUserMapById_();
   const scope = _portalDepartmentScopeSet_();
+  if (!scope) return rows || [];
+  const userMap = _buildUserMapById_();
   return rows.filter(r => _rowMatchesDepartmentScope_(r, userMap, scope));
 }
 
@@ -1063,9 +1080,10 @@ function _scopeActivityLogRows(rows, user) {
 function _scopeLeadLinkedRows(rows, user, actorFields) {
   if (_hasAdminFullRead(user)) return rows || [];
   if (_hasGlobalRead(user)) {
+    const scope = _portalDepartmentScopeSet_();
+    if (!scope) return rows;
     const userMap = _buildUserMapById_();
     const leadMap = _buildLeadMapById_();
-    const scope = _portalDepartmentScopeSet_();
     return rows.filter(r => _linkedRowMatchesDepartmentScope_(r, actorFields, userMap, leadMap, scope));
   }
   const leadIds = _leadIndexRowsForScope_()
@@ -1094,14 +1112,17 @@ function _linkedRowMatchesDepartmentScope_(row, actorFields, userMap, leadMap, s
 }
 
 function _portalDepartmentScopeSet_() {
+  const ctx = typeof REQUEST_CONTEXT_ !== 'undefined' && REQUEST_CONTEXT_;
+  if (ctx && ctx.departments !== undefined) return ctx.departments;
   const settings = getPortalSettings_();
   const departments = settings.visibleDepartments || [];
-  if (!departments.length) return null;
-  return departments.reduce((m, d) => {
+  const scope = !departments.length ? null : departments.reduce((m, d) => {
     const key = String(d || '').trim().toLowerCase();
     if (key) m[key] = true;
     return m;
   }, {});
+  if (ctx) ctx.departments = scope;
+  return scope;
 }
 
 function _departmentForUserId_(userId, userMap) {
@@ -1111,11 +1132,15 @@ function _departmentForUserId_(userId, userMap) {
 }
 
 function _buildUserMapById_() {
-  return getAllRows(SHEET_NAMES.USERS).reduce((m, u) => {
+  const ctx = typeof REQUEST_CONTEXT_ !== 'undefined' && REQUEST_CONTEXT_;
+  if (ctx && ctx.staffMap) return ctx.staffMap;
+  const map = getAllRows(SHEET_NAMES.USERS).reduce((m, u) => {
     const email = String(u['Email Address'] || '').trim().toLowerCase();
-    m[getStaffUserId(u, email)] = u;
+    m[getStaffUserId(u, email)] = {Department: u.Department, Name: u.Name, Title: u.Title, 'Email Address': email};
     return m;
   }, {});
+  if (ctx) ctx.staffMap = map;
+  return map;
 }
 
 function _buildLeadMapById_() {
@@ -1131,12 +1156,10 @@ function _leadRows() {
 }
 
 function _leadIndexRowsForScope_() {
-  // Cache verification must use current ownership, never repair indexes on a read.
-  if (typeof PORTAL_CACHE_READ_ONLY_ !== 'undefined' && PORTAL_CACHE_READ_ONLY_) return getAllRows(SHEET_NAMES.LEADS);
-  let rows = getAllRows(SHEET_NAMES.IDX_LEADS);
-  if (!rows.length && getSheet(SHEET_NAMES.LEADS).getLastRow() > 1) {
-    rebuildIndexForSheet_(SHEET_NAMES.LEADS);
-    rows = getAllRows(SHEET_NAMES.IDX_LEADS);
-  }
+  const ctx = typeof REQUEST_CONTEXT_ !== 'undefined' && REQUEST_CONTEXT_;
+  if (ctx && ctx.scopeRows) return ctx.scopeRows;
+  // Use authoritative ownership. Never repair an index while a page loads.
+  const rows = getAllRows(SHEET_NAMES.LEADS);
+  if (ctx) ctx.scopeRows = rows;
   return rows;
 }

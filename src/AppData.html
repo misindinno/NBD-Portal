@@ -34,10 +34,12 @@ let _leadCacheCheckedAt = 0;
 let _portalCacheCheckedAt = 0;
 let _portalCacheStampKey = '';
 let _checkingCacheStamps = false;
+let _lastStampCheck = 0, _revalidationStarted = false;
 
 async function _checkCacheStamps() {
   if (_checkingCacheStamps || !AuthToken.get()) return;
-  if (typeof PortalSync !== 'undefined' && PortalSync.enabled() && (document.hidden || !navigator.onLine)) return;
+  if (document.hidden || navigator.onLine === false || Date.now() - _lastStampCheck < 2500) return;
+  _lastStampCheck = Date.now();
   _checkingCacheStamps = true;
   try {
     // Stamp-based invalidation (server-side write detection)
@@ -57,7 +59,7 @@ async function _checkCacheStamps() {
     const _stale = (key, col) => { const s = _stamp(key); return s !== null && s > AppCache.getServerSyncedAt(col); };
     if (typeof PagePreview !== 'undefined' && PagePreview.enabled() && hasActivePagePreviews() && !document.hidden) {
       const stampKey = [App.currentPage, ...['leads','followups','followupHistory','activityLogs','stages','fields','config'].map(key => String(stamps[key] || '0'))].join('|');
-      const interval = typeof PortalSync !== 'undefined' && PortalSync.enabled() ? 15000 : 60000;
+      const interval = 60000;
       if (stampKey !== _portalCacheStampKey || Date.now() - _portalCacheCheckedAt >= interval) {
         _portalCacheCheckedAt = Date.now();
         // Read into IndexedDB first, then queue a safe refresh. Calling the page
@@ -72,7 +74,7 @@ async function _checkCacheStamps() {
     if (typeof portalCachedScreenActive === 'function' && portalCachedScreenActive() && !document.hidden) {
       const stampKey = [App.currentPage, ...['leads','followups','followupHistory','activityLogs','stages','fields','config'].map(key => String(stamps[key] || '0'))].join('|');
       const changed = stampKey !== _portalCacheStampKey;
-      if (changed || Date.now() - _portalCacheCheckedAt >= (typeof PortalSync !== 'undefined' && PortalSync.enabled() ? 15000 : 60000)) {
+      if (changed || Date.now() - _portalCacheCheckedAt >= (60000)) {
         _portalCacheCheckedAt = Date.now();
         PortalReadCache.verifyNext();
         await refreshPortalCachedScreen();
@@ -85,8 +87,8 @@ async function _checkCacheStamps() {
       return;
     }
     // A content revision also detects manual Sheet edits that do not bump stamps.
-    // The read pilot checks once per minute; two-way sync checks every 15 seconds.
-    if (App.currentPage === 'leads' && LeadReadCache.enabled() && !document.hidden && Date.now() - _leadCacheCheckedAt >= (typeof PortalSync !== 'undefined' && PortalSync.enabled() ? 15000 : 60000)) {
+    // A periodic authoritative read still catches manual sheet changes.
+    if (App.currentPage === 'leads' && LeadReadCache.enabled() && !document.hidden && Date.now() - _leadCacheCheckedAt >= (60000)) {
       _leadCacheCheckedAt = Date.now();
       await loadLeads(true);
     } else if (_stale('leads', 'leads')) await _refreshLeadsCache();
@@ -263,11 +265,13 @@ async function _ackOwnArchive(leadIds, reason, action = 'Archive Lead') {
 window._ackOwnArchive = _ackOwnArchive;
 
 function startCacheRevalidation() {
+  if (_revalidationStarted) return;
+  _revalidationStarted = true;
   // Existing modules use collection stamps. The opt-in Leads pilot also verifies
   // current content on return and once per minute; those checks do read Sheets.
   const returned = () => { _leadCacheCheckedAt = 0; _portalCacheCheckedAt = 0; void _checkCacheStamps(); };
   window.addEventListener('focus', returned);
   document.addEventListener('visibilitychange', () => { if (!document.hidden) returned(); });
-  setInterval(_checkCacheStamps, 15_000);
+  setInterval(_checkCacheStamps, 30_000);
 }
 </script>

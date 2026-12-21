@@ -64,6 +64,7 @@ function _ensureCallStorageLocked_() {
 }
 
 function _prepareCallStorage_() {
+  if (PropertiesService.getScriptProperties().getProperty('CALL_HISTORY_MIGRATED_V1') === 'true') return;
   const lock = LockService.getScriptLock(); lock.waitLock(10000);
   try { _ensureCallStorageLocked_(); } finally { lock.releaseLock(); }
 }

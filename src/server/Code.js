@@ -273,7 +273,7 @@ function _normalizeUserIdentityPayload(data) {
     'ID': data['ID'] || data['User ID'] || '',
     'Is Active': data['Is Active'] === true || data['Is Active'] === 'TRUE'
   };
-  if (Object.prototype.hasOwnProperty.call(data, 'Password')) payload['Password'] = data['Password'] || '';
+  if (Object.prototype.hasOwnProperty.call(data, 'Password')) payload['Password'] = data['Password'] ? staffPasswordRecord_(data['Password']) : '';
   return payload;
 }
 

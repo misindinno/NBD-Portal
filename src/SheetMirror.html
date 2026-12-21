@@ -121,7 +121,8 @@ function createSheetMirror({ request, storage, onLock = () => {}, changed = () =
   const key = name => JSON.stringify([1, identity.portal, identity.user, 'sheet:' + identity.workbook + ':' + name]);
   const same = value => value && identity && value.portal === identity.portal && value.workbook === identity.workbook && value.user === identity.user && value.scope === identity.scope;
   const locked = e => /CACHE_SCOPE_CHANGED|CACHE_DISABLED|SESSION_EXPIRED|ACCESS[_ ]DENIED|FORBIDDEN|Permission denied/i.test(String(e.message || '') + ' ' + (e.code || ''));
-  function reset() { epoch++; archiveSync = null; clients.forEach(entry => entry.client.suspend()); clients.clear(); catalog = []; excluded = []; identity = null; running = null; lastSync = 0; }
+  const affected = new Set();
+  function reset() { affected.clear(); epoch++; archiveSync = null; clients.forEach(entry => entry.client.suspend()); clients.clear(); catalog = []; excluded = []; identity = null; running = null; lastSync = 0; }
   async function clear() { reset(); bound = storage.clear(); await bound; changed(); }
   function bind(value) {
     const previous = identity;
@@ -192,18 +193,25 @@ function createSheetMirror({ request, storage, onLock = () => {}, changed = () =
   function syncAll(force = false) {
     if (!identity) return Promise.resolve();
     if (running) return running;
-    if (!force && now() - lastSync < 300000) return Promise.resolve();
+    const partial = !force && lastSync > 0 && now() - lastSync < 300000;
+    if (partial && !affected.size) return Promise.resolve();
+    const pending = new Set(affected);
     const session = epoch, startDirty = dirty;
     const task = (async () => {
       error = '';
       const sheets = await manifest();
       // A single worker limits Apps Script/Sheet load and never blocks first-page rendering.
       for (const sheet of sheets) {
+        if (partial && !pending.has(sheet.name)) continue;
         if (session !== epoch) return;
         try { await syncSheet(sheet.name); }
         catch (e) { if (locked(e) || /CACHE_CANCELLED/.test(e.message)) throw e; error = 'Some sheets could not sync. Retry the sheets marked with an error.'; }
       }
-      lastSync = dirty === startDirty ? now() : 0; changed();
+      if (dirty === startDirty && !error) {
+        affected.clear();
+        if (!partial) lastSync = now();
+      }
+      changed();
     })().catch(e => { if (session === epoch) return fail(e); }).finally(() => { if (running === task) running = null; changed(); });
     running = task; changed(); return task;
   }
@@ -341,7 +349,15 @@ function createSheetMirror({ request, storage, onLock = () => {}, changed = () =
     return {data:{archived,trash},verifiedAt:new Date(Math.min(...saved.map(s=>Date.parse(s.verifiedAt)))).toISOString(),partial:true};
   }
   return { bind, clear, readSheet, previewSheet, previewLeads, previewLeadDetail, previewArchiveData, syncArchive, syncAll, enabled: () => !!identity,
-    invalidate() { dirty++; lastSync = 0; clients.forEach(entry => { entry.verified = false; entry.client.verifyNext(); }); },
+    invalidate(action) {
+      dirty++;
+      if (['apiSaveFollowupRemark','apiMarkFollowupDoneDirect','apiSaveFollowupDirect'].includes(action)) {
+        for (const name of ['LEAD_MASTER','FOLLOWUPS','FOLLOWUP_HISTORY','LEAD_ACTIVITY_LOGS','LEAD_FIELD_VALUES','FOLLOWUP_FIELD_VALUES']) affected.add(name);
+      } else lastSync = 0;
+      clients.forEach((entry,name) => {
+        if (!lastSync || affected.has(name)) { entry.verified = false; entry.client.verifyNext(); }
+      });
+    },
     status: () => ({ enabled: !!identity, running: !!running, lastSync, error, excluded: [...excluded],
       sheets: catalog.map(sheet => { const entry = clients.get(sheet.name); return { ...sheet, rows: entry && entry.rows != null ? entry.rows : sheet.rows,
         state: entry && entry.error ? 'error' : entry && entry.verified ? 'synced' : sheet.preview ? 'saved preview' : entry ? entry.client.status().state : 'waiting',

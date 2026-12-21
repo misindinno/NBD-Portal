@@ -31,14 +31,19 @@ function getCurrentUser(email, includeWriteToken) {
 function getCurrentUserByEmail_(email, includeWriteToken, primed = false) {
   if (!email) return respond(null, 'Could not identify user.');
   const normalised = email.trim().toLowerCase();
-  const baseUser = _getUserByEmailIndexed_(normalised);
+  // Never retain an actor between RPCs. An intake command may switch actors.
+  const ctx = typeof REQUEST_CONTEXT_ !== 'undefined' && REQUEST_CONTEXT_;
+  const key = currentPortalKey_() + '|' + normalised;
+  if (ctx && ctx.actors?.has(key)) return respond(ctx.actors.get(key));
+  const direct = primed === 'targeted' ? readActorRows_(normalised) : null;
+  const baseUser = direct ? direct.user : _getUserByEmailIndexed_(normalised);
   if (!baseUser) return respond(null, 'ACCESS_DENIED');
-  const access = getPortalAccessForUser_(baseUser, normalised, undefined, primed);
+  const access = direct ? direct.access : getPortalAccessForUser_(baseUser, normalised, undefined, primed === true);
   if (access && !isActiveUserValue(access['Is Active'])) return respond(null, 'ACCESS_DENIED');
   const user = mergeUserPortalAccess_(baseUser, access);
   const role = normalizeStaffPermission(user['Permission'] || user['Role']);
   const modules = getEffectiveUserModules(user, role);
-  return respond({
+  const actor = {
     id:            getStaffUserId(user, normalised),
     name:          user['Name'],
     title:         user['Title'],
@@ -50,7 +55,12 @@ function getCurrentUserByEmail_(email, includeWriteToken, primed = false) {
     modules,
     canEditConfig: role === 'ADMIN' || isTruthyPermission(user['Can Edit Config']) || userHasModule({ modules }, 'Config'),
     canManageUsers:role === 'ADMIN' || isTruthyPermission(user['Can Manage Users']) || userHasModule({ modules }, 'Users')
-  });
+  };
+  if (ctx) {
+    if (!ctx.actors) ctx.actors = new Map();
+    ctx.actors.set(key, actor);
+  }
+  return respond(actor);
 }
 
 function currentPortalKey_() {
@@ -71,7 +81,10 @@ function portalAccessHeaders_() {
 }
 
 function ensureUserPortalAccessSheet_() {
+  const ctx = typeof REQUEST_CONTEXT_ !== 'undefined' && REQUEST_CONTEXT_;
+  if (ctx && ctx.accessReady) return;
   safeInitHeaders(SHEET_NAMES.USER_PORTAL_ACCESS, portalAccessHeaders_());
+  if (ctx) ctx.accessReady = true;
 }
 
 function getPortalAccessForUser_(user, email, portalKey, primed = false) {
@@ -88,7 +101,7 @@ function getPortalAccessForUser_(user, email, portalKey, primed = false) {
       )
     ) || null;
   } catch (e) {
-    return null;
+    throw new Error('Portal access could not be verified. Please retry.');
   }
 }
 
@@ -358,6 +371,11 @@ function _passwordV2Hash_(password, salt, iterations) {
 }
 
 
+function staffPasswordRecord_(password) {
+  const salt = Utilities.getUuid().replace(/-/g, '');
+  return ['v2', AUTH_PASSWORD_ITERATIONS, salt, _passwordV2Hash_(password, salt, AUTH_PASSWORD_ITERATIONS)].join('$');
+}
+
 function _verifyPasswordV2_(password, stored) {
   const parts = String(stored || '').split('$');
   if (parts.length !== 4 || parts[0] !== 'v2') return false;
@@ -409,35 +427,24 @@ function validateUserPassword_(email, password) {
   if (!stored) return null;
 
   let valid = false;
-  let restorePlaintext = false;
+
   if (stored.indexOf('v2$') === 0) {
     valid = _verifyPasswordV2_(candidatePassword, stored);
-    restorePlaintext = valid;
   } else if (/^[a-f0-9]{64}$/i.test(stored)) {
     valid = _constantTimeEqual_(_hashPassword(candidatePassword), stored);
-    restorePlaintext = valid;
   } else {
     valid = _constantTimeEqual_(stored, candidatePassword);
   }
   if (!valid) return null;
-  // Staff List passwords are stored as plaintext for this portal. Legacy hashes
-  // remain readable and are converted after one successful login.
-  if (restorePlaintext) {
-    updateRow(SHEET_NAMES.USERS, 'Email Address', user['Email Address'], {
-      'Password': candidatePassword
-    });
-  }
+  // Verify legacy records without rewriting shared credentials at login.
   return user;
 }
 
 function _getUserByEmailIndexed_(email) {
   const norm = String(email || '').trim().toLowerCase();
   if (!norm) return null;
-  let rows = getRowsByIndexedColumn_(SHEET_NAMES.USERS, 'Email Address', norm);
-  if (!rows.length && getSheet(SHEET_NAMES.USERS).getLastRow() > 1) {
-    rebuildIndexForSheet_(SHEET_NAMES.USERS);
-    rows = getRowsByIndexedColumn_(SHEET_NAMES.USERS, 'Email Address', norm);
-  }
+  // This is an authoritative scan. A missing account cannot be fixed by rebuilding the index.
+  const rows = getAllRows(SHEET_NAMES.USERS);
   return rows.find(u =>
     String(u['Email Address']).trim().toLowerCase() === norm &&
     isActiveUserValue(u['Is Active'])
@@ -577,6 +584,61 @@ function _verifyGoogleIdToken_(idToken) {
     if (clientId && info.aud !== clientId) return null;
     return info;
   } catch (_) {
+    return null;
+  }
+}
+
+// Store coordinates only. Read current keys and both records in one batch.
+// A sort, a duplicate email or an inserted override triggers a fresh scan.
+function readActorRows_(email) {
+  if (!email || typeof _READ_CACHE_ === 'undefined' || !_sheetsApiAvailable_()) return null;
+  const names = [SHEET_NAMES.USERS, SHEET_NAMES.USER_PORTAL_ACCESS].map(normalizeSheetName);
+  const [staff, access] = names.map(_a1Sheet_);
+  const norm = v => String(v || '').trim().toLowerCase();
+  const portal = currentPortalKey_();
+  const key = 'actor-pos-v1-' + leadCacheDigest_([USER_DATABASE_SPREADSHEET_ID, portal, norm(email)]);
+  const get = ranges => Sheets.Spreadsheets.Values.batchGet(USER_DATABASE_SPREADSHEET_ID, {
+    ranges, valueRenderOption: 'UNFORMATTED_VALUE', dateTimeRenderOption: 'SERIAL_NUMBER'
+  }).valueRanges.map(r => r.values || []);
+  const parse = (i, head, row) => _objectsFromSheetsApiValues_([head, row], {sheetName:names[i]})[0];
+  try {
+    const cache = CacheService.getScriptCache();
+    const p = JSON.parse(cache.get(key) || 'null');
+    const warm = p && [p.staff,p.access,p.column].every(Number.isInteger) && p.staff>1 && p.access>=0 && p.column>0;
+    const col = warm && _columnLetter_(p.column);
+    const [head,emails,line,accessHead,keys,override] = warm ? get([
+      staff+'!1:1',staff+'!'+col+':'+col,staff+'!'+p.staff+':'+p.staff,
+      access+'!1:1',access+'!B:D',...(p.access?[access+'!'+p.access+':'+p.access]:[])
+    ]) : [];
+    if (warm && head[0]?.[p.column-1]==='Email Address' && norm(line[0]?.[p.column-1])===norm(email) &&
+        emails.filter(row=>norm(row[0])===norm(email)).length===1 &&
+        portalAccessHeaders_().every((k,i)=>accessHead[0]?.[i]===k)) {
+      const user = parse(0,head[0],line[0]);
+      const id = getStaffUserId(user,email);
+      const match = ([uid,addr,k])=>norm(k)===norm(portal) && (String(uid||'')===String(id)||norm(addr)===norm(email));
+      const position = keys.findIndex((row,i)=>i>0 && match(row))+1;
+      if (isActiveUserValue(user['Is Active']) && position===p.access &&
+          (!position || (override?.[0] && match(override[0].slice(1))))) {
+        return {user, access:position ? parse(1,accessHead[0],override[0]) : null};
+      }
+    }
+    const [users,grants] = get([staff,access]);
+    const column = users[0]?.indexOf('Email Address')+1;
+    if (!column || !portalAccessHeaders_().every(k=>grants[0]?.includes(k))) return null;
+    const pos = users.findIndex((row,i)=>i>0 && norm(row[column-1])===norm(email));
+    if (pos<1) return null;
+    const user = parse(0,users[0],users[pos]);
+    if (!isActiveUserValue(user['Is Active'])) return null;
+    const id = getStaffUserId(user,email);
+    const [k,u,e] = ['Portal Key','User ID','Email Address'].map(h=>grants[0].indexOf(h));
+    const idx = grants.findIndex((row,i)=>i>0 && norm(row[k])===norm(portal) &&
+      (String(row[u]||'')===String(id)||norm(row[e])===norm(email)));
+    if (portalAccessHeaders_().every((h,i)=>grants[0][i]===h)) {
+      cache.put(key,JSON.stringify({staff:pos+1,access:idx+1,column}),600);
+    }
+    return {user,access:idx>0 ? parse(1,grants[0],grants[idx]) : null};
+  } catch (e) {
+    if (_isQuotaError_(e)) _noteSheetsApiError_(e);
     return null;
   }
 }

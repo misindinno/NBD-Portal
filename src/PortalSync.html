@@ -343,21 +343,21 @@ const PortalSync = createPortalSync({
     return api._read('apiSyncPush', AuthToken.get(), { id, action, args, bases, portal, user, scope });
   },
   changed: () => { void renderPortalSyncStatus(); },
-  committed: async () => {
+  committed: async item => {
     if (typeof PagePreview !== 'undefined') await PagePreview.invalidate();
     await LeadReadCache.invalidate(); await PortalReadCache.invalidate();
-    if (typeof SheetMirror !== 'undefined') { SheetMirror.invalidate(); refreshSheetMirror(); }
-    try { portalSyncChannel.postMessage('changed'); } catch (_) {}
+    if (typeof SheetMirror !== 'undefined') SheetMirror.invalidate(item.action);
+    try { portalSyncChannel.postMessage({action:item.action}); } catch (_) {}
     _leadCacheCheckedAt = 0; _portalCacheCheckedAt = 0;
-    if (typeof refreshActivePagePreviews === 'function') void refreshActivePagePreviews();
+    if (typeof schedulePreviewRefresh === 'function') schedulePreviewRefresh();
   }
 });
 let portalSyncChannel;
-try { portalSyncChannel = new BroadcastChannel('nbd-sync-changes'); portalSyncChannel.onmessage = async () => {
+try { portalSyncChannel = new BroadcastChannel('nbd-sync-changes'); portalSyncChannel.onmessage = async event => {
   if (typeof PagePreview !== 'undefined') await PagePreview.invalidate();
   LeadReadCache.verifyNext(); PortalReadCache.verifyNext(); void renderPortalSyncStatus();
-  if (typeof SheetMirror !== 'undefined') { SheetMirror.invalidate(); refreshSheetMirror(); }
-  if (typeof refreshActivePagePreviews === 'function') void refreshActivePagePreviews();
+  if (typeof SheetMirror !== 'undefined') SheetMirror.invalidate(event.data?.action);
+  if (typeof schedulePreviewRefresh === 'function') schedulePreviewRefresh();
 }; } catch (_) {}
 window.addEventListener('online', () => { void PortalSync.drain(); });
 window.addEventListener('focus', () => { void PortalSync.drain(); });

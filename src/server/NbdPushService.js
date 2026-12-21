@@ -346,12 +346,12 @@ function _nbdPushFailure_(message, recoverable) {
   return error;
 }
 
-function checkNbdDuplicates(leadId) {
+function checkNbdDuplicates(leadId, authorizedLead) {
   assertServerContext_();
   if (!_isLqPortalForNbdPush_()) return [];
   const targetSpreadsheetId = String(CLIENT_CONFIG.NBD_TARGET_SPREADSHEET_ID || '').trim();
   if (!targetSpreadsheetId) return [];
-  const lead = getLeadCustomValues(leadId);
+  const lead = authorizedLead || getLeadCustomValues(leadId);
   if (!lead) return [];
 
   return _findNbdDuplicateLeads_(targetSpreadsheetId, lead, { skipSourceLeadId: leadId });
@@ -552,12 +552,12 @@ function getNbdAssignableUsers() {
   return _nbdAssignableUsers_(targetSpreadsheetId);
 }
 
-function getNbdPushContext(leadId) {
+function getNbdPushContext(leadId, authorizedLead) {
   assertServerContext_();
   if (!_isLqPortalForNbdPush_()) return { duplicates: [], users: [] };
   const targetSpreadsheetId = String(CLIENT_CONFIG.NBD_TARGET_SPREADSHEET_ID || '').trim();
   if (!targetSpreadsheetId) return { duplicates: [], users: [] };
-  const lead = getLeadCustomValues(leadId);
+  const lead = authorizedLead || getLeadCustomValues(leadId);
   if (!lead) throw new Error('Lead not found.');
   return {
     duplicates: _findNbdDuplicateLeads_(targetSpreadsheetId, lead, { skipSourceLeadId: leadId }),

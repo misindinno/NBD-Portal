@@ -512,12 +512,16 @@ function _fsrWebhookSignature_(secret, message) {
 }
 
 function _fsrWebhookConfig_() {
+  const entry = typeof SYNC_TX_ !== 'undefined' && SYNC_TX_?.remark;
+  if (entry && entry.fsrConfig) return entry.fsrConfig;
   const properties = PropertiesService.getScriptProperties();
-  return {
+  const config = {
     url: String(properties.getProperty(FSR_WEBHOOK_URL_PROPERTY_) || '').trim(),
     secret: String(properties.getProperty(FSR_WEBHOOK_SECRET_PROPERTY_) || '').trim(),
     sheetName: String(properties.getProperty(FSR_CLIENT_SHEET_PROPERTY_) || SHEET_NAMES.LEADS).trim()
   };
+  if (entry) entry.fsrConfig = config;
+  return config;
 }
 
 function _isFsrClientSheet_(sheet) {

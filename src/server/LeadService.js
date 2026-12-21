@@ -244,6 +244,7 @@ function checkLeadDuplicates(phone, email, excludeLeadId, companyName) {
 }
 
 function _leadDuplicateMessage_(data, excludeLeadId) {
+  if (excludeLeadId && !data['Company Name'] && !data.Email && !leadPhoneNumbers_(data).length) return '';
   const existingMap = _leadExistingDuplicateMap_(excludeLeadId);
   const phone = _leadNormPhone_(data['Phone']);
   const email = _leadNormEmail_(data['Email']);

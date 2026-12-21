@@ -37,7 +37,14 @@ function arBook_() {
 }
 function arKey_(id) { return SPREADSHEET_ID + '|' + String(id || '').trim(); }
 function arRead_(name, fresh) {
+  const ctx = typeof REQUEST_CONTEXT_ !== 'undefined' && REQUEST_CONTEXT_;
+  const reuse = ctx && !fresh && /^apiGet/.test(ctx.operation);
+  if (reuse && ctx.archiveTables?.has(name)) return ctx.archiveTables.get(name);
   const table=centralRead_(arBook_(), name, fresh);
+  if (reuse) {
+    if (!ctx.archiveTables) ctx.archiveTables = new Map();
+    ctx.archiveTables.set(name, table);
+  }
   if(!AR_META_.every(h=>table.headers.includes(h)))throw new Error('Invalid central Archive headers: '+name);
   return table;
 }

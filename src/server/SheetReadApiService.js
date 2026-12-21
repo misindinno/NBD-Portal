@@ -21,10 +21,8 @@ const _SHEETS_API_COOLDOWN_KEY_ = 'SHEETS_API_COOLDOWN';
 let _sheetsApiCooldownChecked_ = false;
 let _sheetsApiCooldownActive_ = false;
 
-// Reads use the Advanced Sheets service ONLY during the initial bootstrap load (set by
-// apiBootstrapData for the life of that one execution). Every other read — the 15s
-// revalidation poll, per-page loads, scoping, on-demand — uses SpreadsheetApp, which keeps
-// the app well under the Sheets API per-minute quota. Mutations still use the Sheets API.
+// Bootstrap, targeted identity reads and selected transactions use the advanced service.
+// Ordinary list reads default to SpreadsheetApp.
 let _bootstrapReadMode_ = false;
 
 function _sheetsApiAvailable_() {
@@ -145,8 +143,19 @@ function _isCacheableReadSheet_(sheetName) {
   }
   return !!_CACHEABLE_READ_SHEETS_[normalizeSheetName(sheetName)];
 }
-function _invalidateReadCache_() {
-  _READ_CACHE_ = {};
+function _invalidateReadCache_(sheetName) {
+  if (sheetName) delete _READ_CACHE_[normalizeSheetName(sheetName)];
+  else _READ_CACHE_ = {};
+  const ctx = typeof REQUEST_CONTEXT_ !== 'undefined' && REQUEST_CONTEXT_;
+  if (!ctx) return;
+  if (!sheetName || isUserDatabaseSheet(sheetName)) {
+    delete ctx.actors;
+    delete ctx.apiActor;
+    delete ctx.staffMap;
+    delete ctx.ecsDirectory;
+    delete ctx.visitDirectory;
+  }
+  if (!sheetName || sheetName === SHEET_NAMES.LEADS || sheetName === SHEET_NAMES.IDX_LEADS) delete ctx.scopeRows;
 }
 
 function readAllRowsWithFallback_(sheetName) {
@@ -248,6 +257,7 @@ function getTodayActivitySnapshotFast_(user) {
     ]);
   } finally { _bootstrapReadMode_ = false; }
   const leads = (rows[SHEET_NAMES.LEADS] || []).filter(lead => !leadOnHold_(lead) && !_isArchivedLead_(lead));
+  if (typeof REQUEST_CONTEXT_ !== 'undefined' && REQUEST_CONTEXT_) REQUEST_CONTEXT_.scopeRows = rows[SHEET_NAMES.LEADS] || [];
   const validLeadMap = _rowsByKey_(leads, 'Lead ID');
   const followups = (rows[SHEET_NAMES.FOLLOWUPS] || [])
     .filter(_isFollowupTaskRow)

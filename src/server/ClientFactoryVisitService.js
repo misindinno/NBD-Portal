@@ -64,6 +64,13 @@ function _cfvInitialize_(user) {
   } finally { lock.releaseLock(); }
 }
 function _cfvDirectory_() {
+  const ctx = typeof REQUEST_CONTEXT_ !== 'undefined' && REQUEST_CONTEXT_;
+  if (ctx && ctx.visitDirectory) return ctx.visitDirectory;
+  const rows = _cfvReadDirectory_();
+  if (ctx) ctx.visitDirectory = rows;
+  return rows;
+}
+function _cfvReadDirectory_() {
   // Read portal overrides directly; getUsersWithPortalAccess_ initializes its
   // sheet, which this independent module must never do.
   const accessSheet = getSpreadsheet(SHEET_NAMES.USER_PORTAL_ACCESS).getSheetByName(SHEET_NAMES.USER_PORTAL_ACCESS);
@@ -176,6 +183,8 @@ function _cfvSave_(user, payload, followupRequest) {
   const hash = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, JSON.stringify([user.id, normalized, ...(followupRequest ? ['followup-visit'] : [])])).map(value => ('0' + ((value + 256) % 256).toString(16)).slice(-2)).join('');
   const lock = LockService.getScriptLock(); lock.waitLock(10000);
   try {
+    // Recheck the directory once inside the write lock, then share with options.
+    if (typeof REQUEST_CONTEXT_ !== 'undefined' && REQUEST_CONTEXT_) delete REQUEST_CONTEXT_.visitDirectory;
     const tables = _cfvTables_();
     if (!tables.visits || !tables.events) throw new Error('Module setup is required. Ask an administrator to initialize it.');
     const directory = _cfvDirectory_();

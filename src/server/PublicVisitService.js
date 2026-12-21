@@ -53,7 +53,9 @@ function apiSubmitPublicVisit(payload) {
       const key='public-visits:'+Math.floor(Date.now()/60000);
       const count=Number(cache.get(key)||0);
       if (count>=30) return respond(null,'Too many submissions. Please try again shortly.');
-      const client=_visitPublicClients_().find(c=>c.id===p.clientId);
+      const client=typeof getRowByIndexedId_ === 'function'
+        ? _publicVisitClient_(p.clientId)
+        : _visitPublicClients_().find(c=>c.id===p.clientId);
       if (!client) return respond(null,'This client is no longer available. Reload the form.');
       cache.put(key,String(count+1),120);
       const time=now();
@@ -71,11 +73,21 @@ function apiVisitManagement(token, query) {
   return apiGuard_('apiVisitManagement', () => {
     _requireModule('VisitManagement');
     const sheet=_visitIntakeSheet_();
-    const rows=sheet.getLastRow()>1 ? sheet.getRange(2,1,sheet.getLastRow()-1,VISIT_INTAKE_HEADERS_.length).getDisplayValues() : [];
     const q=query||{}, search=String(q.search||'').toLowerCase().slice(0,100), status=String(q.status||'');
-    const filtered=rows.filter(r=>r[0] && (!status||r[6]===status) && (!search||[r[0],r[3],r[4],r[5]].join(' ').toLowerCase().includes(search))).reverse();
-    const page=Math.min(Math.max(1,Math.floor(Number(q.page)||1)),Math.max(1,Math.ceil(filtered.length/50)));
-    return respond({rows:filtered.slice((page-1)*50,page*50).map(r=>Object.fromEntries(VISIT_INTAKE_HEADERS_.map((h,i)=>[h,r[i]]))),total:filtered.length,page,
+    const count=sheet.getLastRow()-1;
+    // The default list needs only IDs for its total. Preserve gaps and newest-first ordering.
+    const narrow=!search && !status && count>50;
+    const rows=count>0 ? sheet.getRange(2,1,count,narrow?1:VISIT_INTAKE_HEADERS_.length).getDisplayValues() : [];
+    const matches=[];
+    for(let i=rows.length-1;i>=0;i--){
+      const r=rows[i];
+      if(r[0] && (!status||r[6]===status) && (!search||[r[0],r[3],r[4],r[5]].join(' ').toLowerCase().includes(search))) matches.push(i);
+    }
+    const page=Math.min(Math.max(1,Math.floor(Number(q.page)||1)),Math.max(1,Math.ceil(matches.length/50)));
+    const indices=matches.slice((page-1)*50,page*50);
+    const offset=narrow && indices.length ? indices[indices.length-1] : 0;
+    const data=narrow && indices.length ? sheet.getRange(offset+2,1,indices[0]-offset+1,VISIT_INTAKE_HEADERS_.length).getDisplayValues() : rows;
+    return respond({rows:indices.map(index=>Object.fromEntries(VISIT_INTAKE_HEADERS_.map((h,i)=>[h,data[index-offset][i]]))),total:matches.length,page,
       enabled:_visitIntakeEnabled_(),url:ScriptApp.getService().getUrl().replace(/\/dev$/, '/exec')+'?page=visit-form',statuses:VISIT_INTAKE_STATUSES_});
   });
 }
@@ -104,4 +116,12 @@ function apiSetPublicVisitEnabled(token, enabled) {
     PropertiesService.getScriptProperties().setProperty('PUBLIC_VISIT_PAUSED',String(!enabled));
     return respond({enabled});
   });
+}
+
+function _publicVisitClient_(id) {
+  const row=getRowByIndexedId_(SHEET_NAMES.LEADS,'Lead ID',id);
+  if (row && row['Company Name'] && !leadOnHold_(row) && !_isArchivedLead_(row)) {
+    return {id:String(row['Lead ID']),name:String(row['Company Name'])};
+  }
+  return null;
 }

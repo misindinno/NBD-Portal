@@ -69,8 +69,13 @@ function mergeCustomFieldValues_(sheetName, rows, readOnly) {
 }
 
 function upsertCustomFieldValues_(sheetName, entityId, payload, userId, stageId, options) {
-  ensureCustomFieldValueSheets_();
   if (!entityId || !payload) return;
+  if (typeof SYNC_TX_ !== 'undefined' && SYNC_TX_?.remark) {
+    const relevant = _customFieldsForWrite_(sheetName, stageId).some(field =>
+      field['Field Type'] !== 'Formula' && Object.prototype.hasOwnProperty.call(payload, _customEffectiveColumnKey_(field, stageId)));
+    if (!relevant) return;
+  }
+  ensureCustomFieldValueSheets_();
   const fields = _customFieldsForWrite_(sheetName, stageId)
     .filter(f => f['Field Type'] !== 'Formula');
   fields.forEach(field => {

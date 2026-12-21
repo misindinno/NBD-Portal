@@ -330,7 +330,7 @@ function getPortalSettings_() {
       escalateFormUrl: String(props.getProperty('PORTAL_ESCALATE_FORM_URL') || '').trim(),
     };
   } catch (e) {
-    return { visibleDepartments: [], escalateFormUrl: '' };
+    throw new Error('Department settings unavailable. Please retry.');
   }
 }
 
