@@ -327,6 +327,58 @@ test('backward compatibility: Callyzer and ECS routes are unchanged; Meta verifi
   assert.deepEqual(calls, [], 'verification does not provision workers or render the app');
 });
 
+test('dry runs do not add sample forms to recovery or move the live assignment cursor', () => {
+  const x = leadIntakeFixture();
+  x.configure(c => { c.sources.META.assignment = { mode: 'round_robin', userIds: ['u1', 'u2'] }; });
+  const sample = graphLead('1234567890123456', [{ name: 'full_name', values: ['Sample Customer'] }], { form_id: '987654321098765' });
+  const result = x.call('_liTest_', { source: 'META', mode: 'dry', payload: JSON.stringify(sample.body) });
+  assert.equal(result.previews[0].assignedBy, 'Round robin');
+  assert.ok(!x.store.getProperty('LEAD_INTAKE_RR_META'));
+  assert.ok(!x.store.getProperty('LEAD_INTAKE_META_SEEN_FORMS'));
+  assert.equal(x.inbox().length, 0);
+});
+
+test('24 hour check discovers real Page forms and handles ignored, stale and duplicate records', () => {
+  const x = leadIntakeFixture();
+  x.store.setProperty('LEAD_INTAKE_META_SEEN_FORMS', JSON.stringify({ '987654321098765': {}, '111111': {}, '222222': {} }));
+  assert.ok(!x.c._liMetaSeenForms_()['987654321098765']);
+  x.configure(c => { c.sources.META.forms = [{ formId: '222222', kind: 'ignore' }, { formId: '987654321098765', kind: 'sales' }]; });
+  const page = (data, after) => ({ status: 200, body: { data, paging: after ? { next: 'https://graph.facebook.com/next', cursors: { after } } : {} } });
+  x.state.graph.set(PAGE_ID + '/leadgen_forms', url => url.searchParams.get('after')
+    ? page([{ id: '333333' }, { id: '444444' }]) : page([{ id: '222222' }, { id: '333333' }], 'page2'));
+  const recent = { id: '600001', created_time: '2026-12-08T06:00:00+0000' };
+  x.state.graph.set('333333/leads', url => {
+    assert.equal(JSON.parse(url.searchParams.get('filtering'))[0].field, 'time_created');
+    return url.searchParams.get('after') ? page([recent, { id: '600002', created_time: '2026-12-09T11:29:59+0530' }]) :
+      page([recent, { id: '600003', created_time: '2026-12-08T05:59:59Z' }, { id: '600004', created_time: 'invalid' }], 'more');
+  });
+  x.state.graph.set('444444/leads', page([]));
+  const preview = x.call('_liBackfillNow_', 24, true);
+  assert.deepEqual([preview.forms, preview.checked, preview.found, preview.queued, preview.problems.length], [2, 2, 2, 0, 0]);
+  assert.equal(x.inbox().length, 0);
+  assert.equal(x.audit().length, 0);
+  assert.ok(!x.state.graphCalls.some(c => /^(987654321098765|111111|222222)\//.test(c.path)));
+  const result = x.call('_liBackfillNow_', 24);
+  assert.equal(result.queued, 2);
+  assert.ok(x.inbox().every(row => row['Page ID'] === PAGE_ID && row['Form ID'] === '333333'));
+  assert.equal(x.call('_liBackfillNow_', 24).alreadyKnown, 2);
+  assert.equal(x.inbox().length, 2);
+});
+
+test('Meta recovery keeps readable forms when another form fails and reports Page permission errors', () => {
+  const x = leadIntakeFixture();
+  x.state.graph.set(PAGE_ID + '/leadgen_forms', { status: 200, body: { data: [{ id: '123456' }, { id: '765432' }] } });
+  x.state.graph.set('123456/leads', { status: 400, body: { error: { code: 100, message: 'Tried accessing nonexisting field (leads)' } } });
+  x.state.graph.set('765432/leads', { status: 200, body: { data: [{ id: '998877', created_time: '2026-12-09T05:00:00Z' }] } });
+  const result = x.call('_liBackfillNow_', 24);
+  assert.deepEqual([result.checked, result.forms, result.queued, result.problems.length], [1, 2, 1, 1]);
+  assert.match(result.problems[0], /Form 123456.*Instant Form/);
+  x.state.graph.set(PAGE_ID + '/leadgen_forms', { status: 403, body: { error: { code: 10 } } });
+  const denied = x.call('_liBackfillNow_', 24);
+  assert.equal(denied.queued, 0);
+  assert.match(denied.problems[0], /Page .*denied access/);
+});
+
 test('masking and Graph error classification helpers', () => {
   const x = leadIntakeFixture();
   const masked = x.c._liMask_({ field_data: [{ name: 'phone_number', values: ['+919812345678'] }], note: 'call 9812345678 or a@b.co', form_id: '555000111' });
@@ -362,7 +414,7 @@ test('lead intake admin endpoints require configuration rights inside the truste
   assert.match(guard, /_requireConfigReader\(\)/);
   assert.match(guard, /withTrustedWriteUser_\(\s*user\.email\s*,/);
   const endpoints = [...api.matchAll(/^function (api\w*(?:LeadIntake|MetaLeads)\w*)\(token[^)]*\) \{\r?\n\s*return _leadIntakeAdmin_\('\1'/gm)].map(match => match[1]);
-  assert.deepEqual(endpoints.sort(), ['apiBackfillMetaLeads', 'apiCheckLeadIntakeUrl', 'apiGetLeadIntake', 'apiGetLeadIntakeEvent', 'apiReprocessLeadIntake',
+  assert.deepEqual(endpoints.sort(), ['apiBackfillMetaLeads', 'apiCheckLeadIntakeUrl', 'apiGetLeadIntake', 'apiGetLeadIntakeEvent', 'apiPreviewMetaLeads', 'apiReprocessLeadIntake',
     'apiRunLeadIntakeNow', 'apiSaveLeadIntakeConfig', 'apiSetLeadIntakeSecret', 'apiTestLeadIntake', 'apiTestLeadIntakeConnection']);
   const services = ['LeadIntakeConfig', 'LeadIntakeMeta', 'LeadIntakeService'].map(name => fs.readFileSync(path.join(__dirname, '../src/server/' + name + '.js'), 'utf8')).join('\n');
   for (const name of ['_liSaveConfig_', '_liSetSecret_', '_liAdminPage_', '_liEventDetail_', '_liReprocess_', '_liRunNow_', '_liBackfillNow_', '_liCheckAuth_', '_liTest_', '_liMetaConnectionTest_']) {

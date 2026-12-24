@@ -1,0 +1,170 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title><?= isPrivacy ? 'Privacy Policy' : 'Terms of Service' ?> | Indinno</title>
+  <style>
+    * { box-sizing: border-box }
+    body { margin: 0; color: #362e38; background: #fffdfb; font: 1.025rem/1.7 system-ui, sans-serif }
+    .wrap { width: min(1080px, 89%); margin: auto }
+    header, footer { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; padding: 24px 0 }
+    .brand { display: inline-flex; align-items: center; gap: 10px; font: bold 1.55rem Georgia, serif; letter-spacing: -.04em }
+    .date, footer { font-size: .875rem; color: #685c66 }
+    .hero { background: #391d35; color: white; position: relative; overflow: hidden }
+    .weave { position: absolute; right: 0; top: 0; height: 100%; width: 45%; opacity: .78 }
+    .intro { position: relative; padding: clamp(38px, 6vw, 70px) 0 }
+    h1 { margin: 0 0 16px; font: 500 clamp(2.6rem, 6vw, 4.8rem)/1.05 Georgia, serif; letter-spacing: -.045em }
+    .intro p { max-width: min(58%, 58ch); margin: 0; color: #f9e9f2; font-size: 1.08rem }
+    main { display: grid; grid-template-columns: minmax(0, 1fr) minmax(265px, 31%); gap: 7%; padding-block: 48px }
+    section + section { border-top: 1px solid #e8dee4; margin-top: 28px; padding-top: 26px }
+    h2 { margin: 0; color: #321c30; font-size: 1.28rem; line-height: 1.35; letter-spacing: -.02em }
+    p { margin: 12px 0 0 }
+    ul { margin: 12px 0 0; padding-left: 1.3em }
+    li + li { margin-top: 8px }
+    li::marker { color: #ae225c }
+    a { color: #962055; text-underline-offset: 3px; overflow-wrap: anywhere }
+    a:focus-visible { outline: 3px solid #b43876; outline-offset: 4px }
+    aside { align-self: start; padding: 26px; border-radius: 15px; background: #f8edf1; font-size: .95rem }
+    address { margin-top: 20px; font-style: normal; border-top: 1px solid #dccbd4; padding-top: 18px }
+    .action { display: inline-block; color: white; background: #87204e; padding: 10px 16px; text-decoration: none; font-weight: 600; border-radius: 7px; margin-top: 20px }
+    .action:hover { background: #641738 }
+    footer { border-top: 1px solid #e8dee4 }
+    @media (max-width: 800px) {
+      main { grid-template-columns: 1fr; gap: 32px; padding-block: 32px }
+      .weave { opacity: .18; width: 65% }
+      .intro p { max-width: 100% }
+      header { padding-block: 16px }
+    }
+    @media print {
+      .hero, aside { background: white; color: black }
+      .intro p { color: black; max-width: none }
+      .intro, main, aside { display: block; padding: 12px 0 }
+      .weave, .action { display: none }
+      section, aside { break-inside: avoid }
+      body { font-size: 11pt }
+    }
+  </style>
+</head>
+<body>
+  <header class="wrap">
+    <div class="brand">
+      <svg width="30" height="30" viewBox="0 0 32 32" fill="none" aria-hidden="true">
+        <path d="M4 13 13 4M4 22 22 4M10 28 28 10M19 28l9-9" stroke="#ad235e" stroke-width="4"/>
+        <path d="m4 13 15 15M13 4l15 15" stroke="#421d3b" stroke-width="4"/>
+      </svg>
+      Indinno
+    </div>
+    <div class="date">Updated <time datetime="2026-12-24">24 December 2026</time></div>
+  </header>
+  <div class="hero">
+    <svg class="weave" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+      <defs>
+        <pattern id="threads" width="54" height="54" patternUnits="userSpaceOnUse" patternTransform="rotate(35)">
+          <path d="M0 8H54M0 35H54" stroke="#c85e88" stroke-width="12"/>
+          <path d="M8 0V54M35 0V54" stroke="#efaeaa" stroke-width="12"/>
+          <path d="M0 8H17M26 35H44" stroke="#c85e88" stroke-width="12"/>
+          <path d="M0 23H54M23 0V54" stroke="#f9c5b4" stroke-width="1"/>
+        </pattern>
+        <linearGradient id="fade"><stop stop-color="#391d35"/><stop offset="1" stop-color="#391d35" stop-opacity="0"/></linearGradient>
+      </defs>
+      <rect width="100%" height="100%" fill="url(#threads)"/>
+      <rect width="100%" height="100%" fill="url(#fade)"/>
+    </svg>
+    <div class="wrap intro">
+      <? if (isPrivacy) { ?>
+      <h1>Privacy Policy</h1>
+      <p>India Innovation International (Indinno) uses the MIS Indinno app and LQ Portal to handle enquiries. This policy explains what happens when you contact us, including through Facebook and Instagram lead forms.</p>
+      <? } else { ?>
+      <h1>Terms of Service</h1>
+      <p>These terms cover enquiries sent to India Innovation International (Indinno) through our forms, the MIS Indinno app and LQ Portal, including Facebook and Instagram lead forms.</p>
+      <? } ?>
+    </div>
+  </div>
+  <main class="wrap">
+    <article>
+      <? if (isPrivacy) { ?>
+      <section>
+        <h2>Information we receive</h2>
+        <ul>
+          <li>Depending on the form, you may share your name, phone number, email address, location, company, business type, product interests and answers to custom questions.</li>
+          <li>When you submit a Meta Instant Form, Meta can send us a notification. We use the lead ID to retrieve your answers, the submission time and available Page, form, ad and campaign details.</li>
+          <li>Our team may record your messages, call outcomes, visit requests, follow-up dates and notes about your enquiry.</li>
+        </ul>
+      </section>
+      <section>
+        <h2>How we use your information</h2>
+        <p>We match your enquiry to any existing record, route it to the relevant team and follow up by phone, email or messaging. We use the details to answer questions, arrange samples or visits, provide quotations and track the outcome of your request.</p>
+        <p>We also use form and campaign details to identify which ads generated enquiries and to recover submissions if a notification was missed. If you respond to a recruitment form, we use your answers to assess and follow up on your application.</p>
+      </section>
+      <section>
+        <h2>Who can access your information</h2>
+        <p>Our staff use the portal to manage enquiries and may transfer your record between Indinno teams. We use Google services, including Apps Script and Google Sheets, to process and store records. We may share relevant details with service providers that help us communicate with you or when required by law.</p>
+        <p>Meta also processes information on Facebook and Instagram under its <a href="https://www.facebook.com/privacy/policy/" target="_blank" rel="noopener noreferrer">Privacy Policy</a>.</p>
+      </section>
+      <section>
+        <h2>Storage and retention</h2>
+        <p>The staff portal uses sign-in controls and may store copies of records on staff devices for faster access. We keep enquiry records while needed for follow-up, the customer relationship, dispute resolution and applicable record-keeping obligations. Closing an enquiry may move it to an archive.</p>
+      </section>
+      <section id="deletion">
+        <h2>Access, corrections and data deletion</h2>
+        <p>You can ask for a copy of your information, correct it, withdraw consent, stop further contact, raise a complaint or request deletion of your data, including details received from Meta.</p>
+        <p>Email <a href="mailto:digital@indinno.com">digital@indinno.com</a> with the email address or phone number used on the form and the action you want us to take. For deletion, use the subject <strong>Delete my data</strong>. Please leave out passwords, access tokens and identity documents.</p>
+        <p>We may ask you to confirm your identity before acting. We will respond to your request and explain any records we need to retain. To manage information held separately by Meta, use your Facebook or Instagram privacy settings.</p>
+      </section>
+      <? } else { ?>
+      <section>
+        <h2>Using the service</h2>
+        <p>Use our forms to ask about products, quotations, samples or visits, or to respond to a recruitment opportunity. By submitting an enquiry, you agree to these terms. If you act for a business or another person, you must have permission to submit their details.</p>
+      </section>
+      <section>
+        <h2>What happens after you submit</h2>
+        <p>We may match your submission to an existing enquiry and pass it to the team best placed to respond. Our team may contact you by phone, email or messaging about your request. Tell us if you would like us to stop contacting you.</p>
+        <p>Submitting a form does not create an order, reserve stock, confirm a visit or guarantee a job. We confirm prices, availability, delivery and other transaction terms separately.</p>
+      </section>
+      <section>
+        <h2>Information you provide</h2>
+        <p>Provide accurate contact details and share only the information needed for your enquiry. Do not submit passwords, payment card details, access tokens or confidential information belonging to others.</p>
+        <p>Our <? if (links.privacyPolicy) { ?><a href="<?= links.privacyPolicy ?>" target="_blank" rel="noopener noreferrer">Privacy Policy</a><? } else { ?>Privacy Policy<? } ?> explains how we use your information and how to request access, corrections or deletion.</p>
+      </section>
+      <section>
+        <h2>Acceptable use and access</h2>
+        <p>Do not submit spam, impersonate others, send harmful content, scrape personal information or interfere with the service. We may restrict access to prevent misuse. Portal accounts are for authorised users, who must keep their sign-in details private and report suspected misuse.</p>
+      </section>
+      <section>
+        <h2>Availability and third-party services</h2>
+        <p>We rely on services provided by Meta and Google. Their own terms apply when you use their platforms. A delay or interruption may prevent a submission from reaching us. If you need to confirm receipt, please contact us directly.</p>
+      </section>
+      <section>
+        <h2>Changes and questions</h2>
+        <p>We may update these terms as our services change. The date above identifies the latest version. Please contact us with questions or complaints about an enquiry. These terms do not limit any rights you have under applicable law.</p>
+      </section>
+      <? } ?>
+    </article>
+    <aside aria-labelledby="contact">
+      <? if (isPrivacy) { ?>
+      <h2 id="contact">Privacy requests</h2>
+      <p>Contact Indinno about your information or ask us to remove a lead submitted through Facebook or Instagram.</p>
+      <a class="action" href="mailto:digital@indinno.com?subject=Delete%20my%20data">Request data deletion</a>
+      <? } else { ?>
+      <h2 id="contact">Questions about an enquiry?</h2>
+      <p>Include the date and subject of your enquiry so our team can find it.</p>
+      <a class="action" href="mailto:digital@indinno.com?subject=Enquiry%20support">Contact Indinno</a>
+      <? } ?>
+      <address>
+        <strong>India Innovation International</strong><br>
+        Babail Road, opposite Gas Godown<br>
+        Panipat, Haryana 132103, India
+        <p><a href="mailto:digital@indinno.com">digital@indinno.com</a><br>
+        <a href="tel:+919988661661">+91 99886 61661</a></p>
+      </address>
+    </aside>
+  </main>
+  <footer class="wrap">
+    <span>India Innovation International</span>
+    <? if (links.privacyPolicy) { ?>
+      <a href="<?= isPrivacy ? links.termsOfService : links.privacyPolicy ?>" target="_blank" rel="noopener noreferrer"><?= isPrivacy ? 'Terms of Service' : 'Privacy Policy' ?></a>
+    <? } ?>
+  </footer>
+</body>
+</html>

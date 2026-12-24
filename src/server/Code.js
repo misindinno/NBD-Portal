@@ -43,12 +43,32 @@ function doPost(e) {
   }));
 }
 
+// A Google Workspace domain URL is unsuitable for external visitors. Publish
+// only the canonical /exec address, never a dev URL or webhook parameters.
+function _indinnoLegalUrls_(base) {
+  if (!CLIENT_CONFIG.INDINNO_LEGAL_PAGES) return {};
+  const match = String(base || '').match(/^https:\/\/script\.google\.com\/(?:a\/[^/]+\/macros|a\/macros\/[^/]+|macros)\/s\/([\w-]+)\/exec(?:[?#].*)?$/);
+  if (!match) return {};
+  const url = 'https://script.google.com/macros/s/' + match[1] + '/exec?page=';
+  return { privacyPolicy: url + 'privacy', termsOfService: url + 'terms' };
+}
+
 function doGet(e) {
   return withServerContext_(() => {
     try {
       // Meta Lead Ads webhook verification handshake (hub.mode/hub.verify_token/hub.challenge).
       if (e && e.parameter && e.parameter['hub.mode'] !== undefined && typeof _leadIntakeMetaVerification_ === 'function') {
         return _leadIntakeMetaVerification_(e.parameter);
+      }
+      // Public notice only. Do not initialise workers, load a session or read Sheets.
+      const page = e && e.parameter && e.parameter.page;
+      if (CLIENT_CONFIG.INDINNO_LEGAL_PAGES && (page === 'privacy' || page === 'terms')) {
+        const notice = HtmlService.createTemplateFromFile('IndinnoLegal');
+        notice.isPrivacy = page === 'privacy';
+        notice.links = _indinnoLegalUrls_(ScriptApp.getService().getUrl());
+        return notice.evaluate()
+          .setTitle((page === 'privacy' ? 'Privacy Policy' : 'Terms of Service') + ' | Indinno')
+          .addMetaTag('viewport', 'width=device-width, initial-scale=1');
       }
       // Provision only the fixed, deployment-configured worker. No caller input
       // selects a workbook or invokes a transfer through this public route.

@@ -691,8 +691,14 @@ function apiRunLeadIntakeNow(token) {
   return _leadIntakeAdmin_('apiRunLeadIntakeNow', token, () => _liRunNow_());
 }
 
-function apiBackfillMetaLeads(token, hours) {
-  return _leadIntakeAdmin_('apiBackfillMetaLeads', token, () => _liBackfillNow_(hours));
+// Use a distinct RPC so a preview can never fall through to a pre-preview
+// deployment's import handler during an Apps Script version rollout.
+function apiPreviewMetaLeads(token, hours) {
+  return _leadIntakeAdmin_('apiPreviewMetaLeads', token, () => _liBackfillNow_(hours, true));
+}
+
+function apiBackfillMetaLeads(token, hours, preview) {
+  return _leadIntakeAdmin_('apiBackfillMetaLeads', token, () => _liBackfillNow_(hours, preview === true));
 }
 
 function apiSavePortalSettings(token, payload) {

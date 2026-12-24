@@ -537,6 +537,11 @@ function _liProcessItem_(item, context, metaResult) {
     if (!prepared) {
       const forced = (_liJson_(item.Prepared) || {}).forceKind || '';
       prepared = _liPrepare_(item, context, metaResult, forced);
+      // Only the live worker may remember a form, and only from a Graph lead.
+      // A pasted sample or a preview must never become a production form.
+      if (item.Source === 'META' && metaResult && metaResult.ok && metaResult.body.form_id) {
+        _liNoteMetaForm_(metaResult.body.form_id, prepared.lead.pageId, prepared.lead.formName);
+      }
     }
     const preparedText = _liPreparedText_(prepared);
     const common = Object.assign({}, base, { Prepared: preparedText, Platform: prepared.platform || item.Platform || '', 'API Status': prepared.apiStatus || '' });
@@ -624,7 +629,6 @@ function _liPrepare_(item, context, metaResult, forceKind) {
     if (assignee.userId) mapped.payload['Assigned To'] = assignee.userId;
     assignedBy = assignee.reason;
   }
-  if (source === 'META') _liNoteMetaForm_(lead.formId, lead.pageId, lead.formName);
   return {
     version: 1, kind: classification.kind, reason: classification.reason, lead, payload: mapped.payload,
     errors: mapped.errors, companyIsFallback: mapped.companyIsFallback, sourceLabel: mapped.sourceLabel,
@@ -644,7 +648,7 @@ function _liChooseAssignee_(lead, sourceConfig, form, context) {
     const key = 'LEAD_INTAKE_RR_' + (form && form.assignment ? 'FORM_' + form.formId : lead.source);
     const props = PropertiesService.getScriptProperties();
     const next = Number(props.getProperty(key) || 0);
-    props.setProperty(key, String((next + 1) % 1000000));
+    if (!context.preview) props.setProperty(key, String((next + 1) % 1000000));
     return { userId: pool[next % pool.length], reason: 'Round robin' };
   }
   return { userId: context.actor && context.actor.id || '', reason: 'Integration user' };
@@ -950,11 +954,11 @@ function _liRunNow_() {
   return summary;
 }
 
-function _liBackfillNow_(hours) {
+function _liBackfillNow_(hours, preview) {
   const user = requireConfigEditor();
   if (!_liConfig_().sources.META.enabled) throw new Error('Meta leads must be enabled before checking for missed leads.');
-  const result = _liMetaBackfill_(hours);
-  _liAudit_(user, 'meta.backfill', result.queued + ' queued, ' + result.alreadyKnown + ' already known');
+  const result = _liMetaBackfill_(hours, null, preview === true);
+  if (!preview) _liAudit_(user, 'meta.backfill', result.forms + ' forms, ' + result.queued + ' queued, ' + result.alreadyKnown + ' already known, ' + result.problems.length + ' issues');
   return result;
 }
 
@@ -1019,6 +1023,7 @@ function _liTest_(input) {
   }
 
   const context = _liWorkerContext_(config, { allowMissingActor: true });
+  context.preview = true;
   const events = parsed.events.slice(0, 20);
   const fetchList = events.filter(event => event.source === 'META' && !event.payload.lead);
   const fetched = new Map();

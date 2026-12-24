@@ -405,6 +405,7 @@ function _liEndpoints_(includeKeys) {
   const metaKey = _liSecret_('META_URL_KEY');
   return {
     base,
+    ...(CLIENT_CONFIG.INDINNO_LEGAL_PAGES ? _indinnoLegalUrls_(base) : {}),
     universal: base + '?webhook=leads&key=<source key>',
     INDIAMART: withKey('indiamart', 'INDIAMART_KEY'),
     CUSTOM: withKey('custom-lead', 'CUSTOM_KEY'),

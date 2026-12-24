@@ -11,6 +11,7 @@ const CLIENT_CONFIG = {
   USER_DATABASE_SHEET_NAME:     'Staff List',
   PORTAL_KEY:                   'LQ',
   APP_TITLE:                    'LQ Portal',
+  INDINNO_LEGAL_PAGES:          true,
   UPLOAD_FOLDER_NAME:           'LQ Portal Custom Field Uploads',
   THEME: {
     PRIMARY:         '#EC4899',

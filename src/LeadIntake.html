@@ -308,9 +308,21 @@ function _liConnectSectionHtml(source) {
       <li><b>Page access token</b>: a long-lived token with leads_retrieval, pages_show_list, pages_read_engagement, pages_manage_metadata and ads_management. It is stored securely and never shown again.${_liSecretControl('META_PAGE_TOKEN', 'Page access token', { paste: true, clearable: true })}</li>
       <li><b>Verify token</b>: generate it, then in your Meta app open <b>Webhooks → Page</b>, enter the callback URL and verify token shown, and subscribe to <b>leadgen</b>.${_liSecretControl('META_VERIFY_TOKEN', 'Verify token', { generate: true })}${_liUrlField(endpoints.META, 'Callback URL')}</li>
       <li>Subscribe the app to each Page (leadgen), then test the connection.
-        <div class="li-inline" style="margin-top:6px"><button type="button" class="btn btn-outlined btn-sm" data-li-action="meta-test">Test Meta connection</button><button type="button" class="btn btn-outlined btn-sm" data-li-action="backfill">Check for missed leads (24 h)</button></div>
+        <div class="li-inline" style="margin-top:6px">
+          <button type="button" class="btn btn-outlined btn-sm" data-li-action="meta-test">Test Meta connection</button>
+          <button type="button" class="btn btn-outlined btn-sm" data-li-action="backfill-preview">Preview last 24 h</button>
+          <button type="button" class="btn btn-outlined btn-sm" data-li-action="backfill">Check for missed leads (24 h)</button>
+        </div>
+        <div class="li-help">Preview counts submissions across connected Pages. Checking for missed leads also queues new entries. Forms set to Ignore are skipped.</div>
         <div data-li-connection>${_liConnectionHtml(LeadIntakeUI.connection)}</div></li>
     </ol>
+    ${endpoints.privacyPolicy && endpoints.termsOfService ? `<div class="li-card">
+      <h4>Public links for Meta app settings</h4>
+      <a href="${_liEsc(endpoints.privacyPolicy)}" target="_blank" rel="noopener noreferrer">Privacy Policy</a> ·
+      <a href="${_liEsc(endpoints.termsOfService)}" target="_blank" rel="noopener noreferrer">Terms of Service</a>
+      ${_liUrlField(endpoints.privacyPolicy, 'Privacy Policy URL')}
+      ${_liUrlField(endpoints.termsOfService, 'Terms of Service URL')}
+    </div>` : ''}
     <details class="li-card" ${LeadIntakeUI.open.metaSecurity ? 'open' : ''} data-li-open="metaSecurity"><summary style="cursor:pointer;font-weight:600;font-size:13px">Optional security and API settings</summary>
       <p class="li-help">Apps Script cannot read Meta's X-Hub-Signature-256 header. Leads are always re-read from Meta with your token, and only listed Pages are accepted; these add further checks.</p>
       ${_liSecretControl('META_APP_SECRET', 'App secret', { paste: true, clearable: true })}
@@ -739,13 +751,22 @@ async function _liAction(action, button) {
           if (area) area.innerHTML = _liConnectionHtml(LeadIntakeUI.connection);
         } catch (error) { toast(error.message || 'Connection test failed', 'error'); }
       });
+    case 'backfill-preview':
     case 'backfill':
       return _liBusy(button, 'Checking…', async () => {
         try {
-          const result = await api.backfillMetaLeads(24);
-          toast(`${result.found} recent Meta lead(s) found · ${result.queued} queued · ${result.alreadyKnown} already known`, result.problems && result.problems.length ? 'info' : 'success');
-          if (result.problems && result.problems.length) Swal.fire({ title: 'Some forms could not be read', text: result.problems.join('\n'), icon: 'warning' });
-          await loadLeadIntake({});
+          const preview = action === 'backfill-preview';
+          const result = preview ? await api.previewMetaLeads(24) : await api.backfillMetaLeads(24);
+          if (!Number.isInteger(result.checked)) throw new Error('The server is still updating. Refresh the portal and try again.');
+          const problems = result.problems || [];
+          const summary = `${result.checked} of ${result.forms} forms checked · ${result.found} ${result.found === 1 ? 'submission' : 'submissions'} in the last 24 hours.`;
+          const saved = preview ? 'Preview only. Nothing was queued.' : `${result.queued} queued · ${result.alreadyKnown} already known`;
+          Swal.fire({
+            title: problems.length ? 'Meta check needs attention' : preview ? 'Meta lead preview' : 'Meta check complete',
+            text: [summary, saved, ...problems.slice(0, 3), problems.length > 3 ? `And ${problems.length - 3} more issues.` : ''].filter(Boolean).join('\n'),
+            icon: problems.length ? 'warning' : preview ? 'info' : 'success'
+          });
+          if (!preview) await loadLeadIntake({});
         } catch (error) { toast(error.message || 'Unable to check Meta', 'error'); }
       });
     case 'run-now':

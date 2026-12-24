@@ -60,14 +60,16 @@ function _liMetaResult_(response) {
   const code = Number(error.code || 0), subcode = Number(error.error_subcode || 0);
   const detail = _liText_(error.message, 240);
   let kind = 'META_ERROR', retry = false, delay = 0;
-  if (code === 100 && /nonexisting field|non-existing field|Tried accessing nonexisting/i.test(detail)) { kind = 'META_FIELD'; retry = true; }
+  if (code === 100 && /non-?existing field \(leads\)/i.test(detail)) kind = 'META_FORM';
+  else if (code === 100 && /nonexisting field|non-existing field|Tried accessing nonexisting/i.test(detail)) { kind = 'META_FIELD'; retry = true; }
   else if (code === 190 || code === 102 || [458, 459, 460, 463, 464, 467].indexOf(subcode) >= 0) { kind = 'META_AUTH'; retry = true; delay = 60; }
   else if ([4, 17, 32, 613].indexOf(code) >= 0 || (code >= 80000 && code <= 80014) || status === 429) { kind = 'META_RATE_LIMIT'; retry = true; delay = 15; }
   else if (code === 100 || code === 803 || status === 404) { kind = 'META_NOT_FOUND'; }
   else if (code === 10 || (code >= 200 && code <= 299)) { kind = 'META_PERMISSION'; }
   else if (status >= 500 || status === 0 || code === 1 || code === 2) { kind = 'META_UNAVAILABLE'; retry = true; }
   const message = 'Meta Graph API ' + {
-    META_FIELD: 'rejected an optional lead field',
+    META_FORM: 'could not read leads for this form. Check that the Instant Form belongs to the connected Page.',
+    META_FIELD: 'rejected a requested field',
     META_AUTH: 'rejected the Page access token. Replace the token, then reprocess.',
     META_RATE_LIMIT: 'rate limit reached. The lead will be retried.',
     META_NOT_FOUND: 'could not find this lead. Check the Page token belongs to the Page that owns the form.',
@@ -214,8 +216,7 @@ function _liNoteMetaForm_(formId, pageId, formName) {
   if (!formId) return;
   try {
     const props = PropertiesService.getScriptProperties();
-    let seen = {};
-    try { seen = JSON.parse(props.getProperty(LI_META_SEEN_FORMS_PROP_) || '{}') || {}; } catch (_) { seen = {}; }
+    const seen = _liMetaSeenForms_();
     const previous = seen[formId] || {};
     if (previous.pageId === pageId && previous.name === formName && previous.day === today()) return;
     seen[formId] = { pageId: pageId || previous.pageId || '', name: formName || previous.name || '', day: today() };
@@ -226,41 +227,86 @@ function _liNoteMetaForm_(formId, pageId, formName) {
 }
 
 function _liMetaSeenForms_() {
-  try { return JSON.parse(PropertiesService.getScriptProperties().getProperty(LI_META_SEEN_FORMS_PROP_) || '{}') || {}; }
-  catch (_) { return {}; }
+  try {
+    const seen = JSON.parse(PropertiesService.getScriptProperties().getProperty(LI_META_SEEN_FORMS_PROP_) || '{}') || {};
+    // Remove the built-in sample left by previews in older deployments.
+    delete seen['987654321098765'];
+    return seen;
+  } catch (_) { return {}; }
 }
 
-// Reads recent leads from each known form and queues any the webhook missed.
-// Queue deduplication and commit receipts make re-reading safe.
-function _liMetaBackfill_(hours, requestId) {
+// Rebuild pagination requests with the Graph cursor, never a remote URL.
+// Bound concurrency and report partial results instead of silently truncating.
+function _liMetaCollections_(jobs, version, problems, visit) {
+  const pending = jobs.slice();
+  while (pending.length) {
+    const group = pending.splice(0, 10);
+    const results = _liFetchAll_(group.map(job => _liMetaRequest_(job.path, job.params, version)));
+    results.forEach((result, i) => {
+      const job = group[i];
+      if (!result.ok || !Array.isArray(result.body.data)) {
+        problems.push(job.label + ' — ' + (result.message || 'Meta returned an unexpected response.'));
+        return;
+      }
+      visit(job, result.body.data);
+      const paging = result.body.paging;
+      if (!paging || !paging.next) return;
+      const after = paging.cursors && paging.cursors.after;
+      if (!after || after === job.params.after || (job.depth || 1) >= 20) {
+        problems.push(job.label + ' — incomplete results. More records are available in Meta.');
+        return;
+      }
+      pending.push(Object.assign({}, job, {
+        depth: (job.depth || 1) + 1, params: Object.assign({}, job.params, { after })
+      }));
+    });
+  }
+}
+
+// Query only Instant Forms returned by the configured Pages. This includes
+// forms whose first notification never arrived and excludes stale preview IDs.
+function _liMetaBackfill_(hours, requestId, preview) {
   const config = _liConfig_().sources.META;
-  const windowHours = Math.min(168, Math.max(1, Number(hours) || 24));
-  const since = _liClock_() - windowHours * 3600000;
-  const seen = _liMetaSeenForms_();
-  const formIds = _liUnique_((config.forms || []).filter(form => form.kind !== 'ignore').map(form => form.formId).concat(Object.keys(seen))).slice(0, 50);
-  const events = [];
+  const until = _liClock_();
+  const since = until - Math.min(168, Math.max(1, Number(hours) || 24)) * 3600000;
   const problems = [];
-  formIds.forEach(formId => {
-    let request = _liMetaRequest_(formId + '/leads', { fields: 'id,created_time', limit: 50 }, config.apiVersion);
-    for (let page = 0; page < 4 && request; page++) {
-      const result = _liFetchAll_([request])[0];
-      if (!result.ok) { problems.push('Form ' + formId + ': ' + result.message); break; }
-      const leads = Array.isArray(result.body.data) ? result.body.data : [];
-      let older = false;
-      leads.forEach(lead => {
-        const created = new Date(String(lead.created_time || '').replace(/([+-]\d{2})(\d{2})$/, '$1:$2')).getTime();
-        if (Number.isFinite(created) && created < since) { older = true; return; }
-        const leadgenId = _liText_(lead.id, 30);
-        if (!/^\d{5,25}$/.test(leadgenId)) return;
-        events.push({ key: _liIdempotencyKey_('META', leadgenId), source: 'META', platform: '', externalLeadId: leadgenId,
-          pageId: (seen[formId] || {}).pageId || '', formId,
-          payload: { leadgen_id: leadgenId, page_id: (seen[formId] || {}).pageId || '', form_id: formId, created_time: _liText_(lead.created_time, 40), backfill: true } });
-      });
-      const next = result.body.paging && result.body.paging.next;
-      if (older || !next || !/^https:\/\/graph\.facebook\.com\//.test(next)) break;
-      request = { url: next, method: 'get', muteHttpExceptions: true, followRedirects: false };
-    }
+  const pages = _liUnique_(config.pageIds || []);
+  if (!pages.length) throw new Error('Add the Facebook Page ID before checking for leads.');
+  const ignored = new Set((config.forms || []).filter(f => f.kind === 'ignore').map(f => f.formId));
+  const forms = new Map();
+  const pageJobs = pages.map(pageId => ({ pageId, label: 'Page ' + pageId,
+    path: pageId + '/leadgen_forms', params: { fields: 'id', limit: 100 } }));
+  _liMetaCollections_(pageJobs, config.apiVersion, problems, (job, rows) => {
+    rows.forEach(row => {
+      const id = _liText_(row.id, 30);
+      if (/^\d{5,25}$/.test(id)) forms.set(id, job.pageId);
+    });
   });
-  const queued = events.length ? _liEnqueue_('META', events, { requestId: requestId || Utilities.getUuid(), endpoint: 'backfill' }) : { accepted: 0, duplicates: 0 };
-  return { forms: formIds.length, found: events.length, queued: queued.accepted || 0, alreadyKnown: queued.duplicates || 0, problems };
+  if (!forms.size && !problems.length) problems.push('No Instant Forms were visible. Check Page access and form permissions.');
+  ignored.forEach(id => forms.delete(id));
+  const filtering = JSON.stringify([{ field: 'time_created', operator: 'GREATER_THAN', value: Math.floor(since / 1000) - 1 }]);
+  const formJobs = Array.from(forms, ([formId, pageId]) => ({
+    formId, pageId, label: 'Form ' + formId, path: formId + '/leads',
+    params: { fields: 'id,created_time', limit: 100, filtering }
+  }));
+  const unique = new Map(), checked = new Set();
+  _liMetaCollections_(formJobs, config.apiVersion, problems, (job, rows) => {
+    const { formId, pageId } = job;
+    checked.add(formId);
+    rows.forEach(lead => {
+      const created = Date.parse(String(lead.created_time || '').replace(/([+-]\d{2})(\d{2})$/, '$1:$2'));
+      const id = _liText_(lead.id, 30);
+      if (!Number.isFinite(created) || created < since || created > until || !/^\d{5,25}$/.test(id)) return;
+      unique.set(id, { key: _liIdempotencyKey_('META', id), source: 'META', platform: '', externalLeadId: id,
+        pageId, formId, payload: { leadgen_id: id, page_id: pageId, form_id: formId,
+          created_time: _liText_(lead.created_time, 40), backfill: true } });
+    });
+  });
+  const result = { forms: forms.size, checked: checked.size, found: unique.size, queued: 0, alreadyKnown: 0, problems };
+  if (preview || !unique.size) return result;
+  const queued = _liEnqueue_('META', Array.from(unique.values()), { requestId: requestId || Utilities.getUuid(), endpoint: 'backfill' });
+  if (!queued.success) problems.push('Leads could not be queued (' + queued.code + '). Retry after the queue clears.');
+  result.queued = queued.accepted || 0;
+  result.alreadyKnown = queued.duplicates || 0;
+  return result;
 }

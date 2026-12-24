@@ -217,7 +217,7 @@ IndiaMART treats any HTTP 200 as delivered and keeps retrying non-200 responses.
 5. Subscribe the app to each Page, either with `POST /{page-id}/subscribed_apps?subscribed_fields=leadgen` using the Page token or from the app dashboard.
 6. Click **Test Meta connection**. It checks the token, each Page, and whether an app receives `leadgen` events.
 7. Create a test lead with Meta's Lead Ads Testing Tool and confirm it in **Queue & logs**.
-8. Optionally set **Re-check recent leads every 6 h**, for example to 48 hours, so leads whose notification never arrived are picked up from each known form. **Check for missed Meta leads** runs the same check on demand.
+8. **Preview last 24 h** counts submissions without writing to the queue. **Check for missed leads (24 h)** also queues new entries. Both read the current Instant Forms on the configured Pages, skip forms marked Ignore and apply the selected time window. This includes forms that have never sent a webhook. The optional **Re-check recent leads every 6 h** uses the same lookup with the configured number of hours.
 
 The Graph API version defaults to `v27.0`, the latest version in Meta's changelog at the time of writing. Update it in settings when Meta releases a new version.
 
